@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.10.0](https://github.com/mindcockpit-ai/cognitive-core/compare/v1.9.1...v1.10.0) (2026-12-01)
+
+
+### Features
+
+* **install:** grounding skill delivered with the skills that require it ([#451](https://github.com/mindcockpit-ai/cognitive-core/issues/451)) ([d7b2913](https://github.com/mindcockpit-ai/cognitive-core/commit/d7b2913326b17784834c89b9d22e6bdbe6f0fce3))
+
+
+### Bug Fixes
+
+* **install:** build-plugin.sh works on macOS and never leaves plugin/ half-built ([#455](https://github.com/mindcockpit-ai/cognitive-core/issues/455)) ([eaf9018](https://github.com/mindcockpit-ai/cognitive-core/commit/eaf9018a79dbb1d7bf24278cd00acf5d179bc2d4))
+* **skills:** propose prompt linter runs on every platform and reports NOT RUN ([#445](https://github.com/mindcockpit-ai/cognitive-core/issues/445)) ([c4b859c](https://github.com/mindcockpit-ai/cognitive-core/commit/c4b859ce3642b5d23e2349b4b376964e869ace66))
+
+
+### Tests
+
+* **install:** update tests for every adapter in suite 38 ([#453](https://github.com/mindcockpit-ai/cognitive-core/issues/453)) ([b043b04](https://github.com/mindcockpit-ai/cognitive-core/commit/b043b04020ba2a89f6587fb20e203fa6642c3aa9))
+
 ## [1.9.1](https://github.com/mindcockpit-ai/cognitive-core/compare/v1.9.0...v1.9.1) (2026-10-19)
 
 
