@@ -146,7 +146,7 @@ We don't have product managers — we have cognitive-core. Every idea is evaluat
 
 - **Hooks** — 13 security hooks: validate-bash/read/write/fetch, setup-env, compact-reminder, post-edit-lint, notify-complete, post-fetch-cache, session-cleanup, session-guard, Angular + Spring Boot version guards
 - **Agents** — Hub-and-spoke team of 10 specialists with smart delegation and least-privilege tool restrictions
-- **Skills** — 47 composable skills: 20 core + 26 language-pack + 1 database-pack
+- **Skills** — 48 composable skills: 21 core + 26 language-pack + 1 database-pack
 - **[Gitignore Policy](docs/GITIGNORE_POLICY.md)** — State-of-the-art `.gitignore` templates: base (16 IDEs, 3 OS families, IaC secrets) + 11 language-pack fragments, auto-merged on install/update
 - **Adapters** — Claude Code, Aider+Ollama, IntelliJ+DevoxxGenie, VS Code (Eclipse, Cursor planned)
 
@@ -461,6 +461,7 @@ detects stuck tasks, breaks deadlocks, and ensures quality gates are met.
 | ctf-pentesting | manual | CTF challenge methodology and kill chain |
 | e2e-visual-regression | manual | E2E testing patterns with visual regression and Playwright |
 | batch-review | manual | Batch processing — agent swarms, API batches, sequential pipelines |
+| delegate | yes | Small read-only jobs for other local AI clients, with a deny list and a budget (off by default) |
 
 ## Configuration
 

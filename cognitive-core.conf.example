@@ -68,7 +68,7 @@ CC_SPECIALIST_MODEL="sonnet"
 # Options: session-resume session-sync skill-sync code-review pre-commit fitness
 #          project-status project-board acceptance-verification workflow-analysis
 #          test-scaffold tech-intel workspace-monitor ctf-pentesting security-baseline
-#          lint-debt smoke-test
+#          lint-debt smoke-test delegate
 CC_SKILLS="session-resume skill-sync code-review pre-commit fitness project-status"
 
 # ===== HOOKS =====
@@ -280,6 +280,23 @@ CC_SMOKE_TEST_URL=""
 CC_SMOKE_TEST_LOG_PATTERN=""
 # GitHub label for auto-created smoke-test issues
 CC_SMOKE_TEST_LABEL="smoke-test"
+
+# ===== DELEGATION TO OTHER AI CLIENTS =====
+# Used by the delegate skill: small read-only jobs for another AI client on this
+# machine. The files you pass leave the machine and go to that client's vendor.
+# Clients that may be used, space-separated, in order of preference. Supported: vibe
+# Empty = nothing is ever delegated (default)
+CC_DELEGATE_CLIENTS=""
+# More globs that must never leave the machine (space-separated), for example
+# licensed content or personal data: "licensed/** customers/** *.csv"
+# They match at any depth, ignore case, and cover everything below a directory.
+# Added to the built-in list (.env files, private keys, certificates, credential,
+# secret, password and token files), which cannot be shortened.
+# For a path with a space write ?, for example "customer?data/**"
+CC_DELEGATE_DENY=""
+# Limits per call: price in dollars, and number of turns
+CC_DELEGATE_MAX_PRICE="0.25"
+CC_DELEGATE_MAX_TURNS="3"
 
 # ===== AIDER SETTINGS (only used when CC_PLATFORM=aider) =====
 # Ollama model name for Aider
