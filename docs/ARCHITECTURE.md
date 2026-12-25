@@ -9,11 +9,11 @@ cognitive-core is a portable framework that installs hooks, agents, skills, CI/C
 | Hooks | 15 (+ 2 sourced helpers) | `core/hooks/` |
 | Git hooks | 1 (`check-forbidden-chars.sh`) | `core/git-hooks/` |
 | Agents | 10 | `core/agents/` |
-| Core skills | 21 (incl. the non-invocable `grounding` engine) | `core/skills/` |
+| Core skills | 22 (incl. the non-invocable `grounding` engine) | `core/skills/` |
 | Language packs | 11 | `language-packs/` |
 | Database packs | 3 | `database-packs/` |
 | Adapters | 4 (claude, aider, intellij, vscode) | `adapters/` |
-| Test suites | 38 suites, 3000+ assertions | `tests/suites/` |
+| Test suites | 39 suites, 3000+ assertions | `tests/suites/` |
 
 ## High-Level Structure
 
@@ -144,6 +144,7 @@ Progressive disclosure: concise `SKILL.md` (under 500 lines), detail in `referen
 | project-board | Provider layer (GitHub Projects, Jira, YouTrack) via `_provider-lib.sh`; approval gate; `pr/pr-guard.sh` PR lifecycle rules; `validate-prompt.sh` prompt linter (stochastic vulnerability check + path grounding) |
 | smoke-test | Reference implementation of ability-type decomposition (`scripts/`) |
 | fitness | Weighted quality score used by the CI gates |
+| delegate | `delegate.sh` hands read-only questions to another local AI client; deny list, no tools, limit per call (`vibe`, `codex`, `agy`); off unless `CC_DELEGATE_CLIENTS` is set |
 
 ### Python Helpers
 
