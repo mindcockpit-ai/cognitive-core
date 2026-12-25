@@ -81,4 +81,4 @@ In the project's `cognitive-core.conf`. Environment variables and user defaults 
 - `agy` has no price or token limit. It cuts longer prompts silently, so the script refuses them. It needs `python3`.
 - `codex` ignores the user's `config.toml`, so it uses its default model.
 - A client must be on `PATH`. One installed with `npm -g` is tied to that Node version when `nvm` is used.
-- Checked with vibe 2.24, codex 0.179 and agy 1.6. A newer version could add a tool that these options do not cover: check again after a major update.
+- Checked with vibe 2.24, codex 0.180 and agy 1.6. A newer version could add a tool that these options do not cover: check again after a major update.

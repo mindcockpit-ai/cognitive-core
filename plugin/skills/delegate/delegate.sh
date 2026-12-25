@@ -213,7 +213,7 @@ run_vibe() {
         --max-price "$MAX_PRICE" --max-turns "$MAX_TURNS" --output text
 }
 
-# Checked with codex 0.179. Its read-only sandbox alone still lets the model
+# Checked with codex 0.180. Its read-only sandbox alone still lets the model
 # read any file, so the tools are switched off one by one.
 run_codex() {
     local feature args=()
