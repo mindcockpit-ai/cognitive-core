@@ -1,0 +1,239 @@
+# cc- agents: abstract steps, first used by cc-reviewer
+
+Status: idea, nothing is built. Tracked in #460. The current agents stay unchanged, so old and new can be compared.
+Builds on the ability types of #195.
+
+## 1. The idea
+
+Today an agent is one long text, and the AI decides at each moment what to do next. A `cc-` agent is a fixed list of steps. Each step has an input, an output and one owner: a script or the AI.
+
+```
+  ABSTRACT STEP        +   CONTEXT                =   CONCRETE STEP
+  what happens             where and for whom         what really runs
+
+  MEASURE                  project: ruff, pytest      run ruff and pytest
+  "run the tools"          files: a.py, b.py          on a.py and b.py
+```
+
+The step never contains anything about a project, a language or an agent. All of that comes from the context. So the same step can serve other agents later.
+
+## 2. Three layers
+
+```
+  +----------------------------------------------------------+
+  | AGENT PROFILE    which steps, which questions, limits    |   cc-reviewer
+  +----------------------------------------------------------+
+                            | uses
+                            v
+  +----------------------------------------------------------+
+  | ABSTRACT STEPS   fixed input, fixed output, one owner    |   shared by all
+  +----------------------------------------------------------+
+                            | filled by
+                            v
+  +----------------------------------------------------------+
+  | CONTEXT          cognitive-core.conf, CLAUDE.md,         |   per project
+  |                  language pack                           |
+  +----------------------------------------------------------+
+```
+
+## 3. The abstract steps
+
+Type as in #195: **D** = script only, **S** = AI only, **D/S** = the AI gives the input, a script executes, **H** = a human decides.
+
+| Step | Question it answers | Input | Output | Owner | Type |
+|---|---|---|---|---|---|
+| SCOPE | What is this about? | request (branch, PR, files) | list of targets with their kind | script | D |
+| RULES | What applies here? | targets, context | numbered list of rules with their source | script | D |
+| GATHER | What does it look like? | targets | the material: changed parts and the code around them | script | D |
+| RELATE | What else is connected? | targets | places that use a changed name, matching tests and docs | script | D |
+| MEASURE | What do the tools say? | targets, configured commands | tool results | script | D |
+| SPLIT | Is it too big for one go? | all of the above, size limit | one or more packages | script | D |
+| JUDGE | What is wrong or missing? | one package, a list of questions | an answer to each question, as findings | **AI** | S |
+| PROBE | Is this claim true? | claim and a command | command, output, exit code | AI asks, script runs | D/S |
+| VERIFY | Is the answer well-formed and backed up? | findings, package, probes | accepted, rejected and marked findings | script | D |
+| REPORT | How do we tell it? | accepted findings | report in a fixed layout | script | D |
+| ACT | What happens next? | report, policy | a change outside, for example a PR review | script after a human decision | H, D |
+
+10 of the 11 steps are executed by scripts. JUDGE is the only one done by the AI alone, and in PROBE the AI chooses what to test.
+
+### Rules for every step
+
+1. It reads only its input, and it writes only its output.
+2. Every output is a file in one folder per run, so each step can be repeated and tested alone.
+3. A step that cannot do its work says so (`NOT RUN` and the reason). It never stays silent.
+4. A script step gives the same output for the same input.
+
+## 4. How the steps run
+
+```
+  request
+     |
+     v
+   SCOPE ---> RULES ---> GATHER ---> RELATE ---> MEASURE
+                                                    |
+                                                    v
+                                                  SPLIT
+                                          +---------+---------+
+                                          v         v         v
+                                       package 1  package 2   ...
+                                          |         |         |
+                                          v         v         v
+              +-------- PROBE <-------- JUDGE     JUDGE     JUDGE       <-- AI
+              |  (at most 3 rounds)       ^         |         |
+              +---------------------------+         |         |
+                                          +---------+---------+
+                                                    |
+                                        more than one package?
+                                        JUDGE once more: how do
+                                        the parts fit together?         <-- AI
+                                                    |
+                                                    v
+                                                 VERIFY
+                                                    |
+                                                    v
+                                                 REPORT ---> (ACT, not in version 1)
+```
+
+## 5. The profile of cc-reviewer
+
+The profile is what makes the steps a reviewer. It is short:
+
+```
+  steps:      SCOPE RULES GATHER RELATE MEASURE SPLIT JUDGE PROBE VERIFY REPORT
+  scope:      changes against the main branch
+  measure:    lint, tests, layer check
+  split:      more than 5 files -> one package per file
+  probe:      at most 3 rounds, in a throwaway copy
+  questions:  Q1 errors       Can it fail, and is the failure handled?
+              Q2 standards    Which numbered rule is broken?
+              Q3 structure    Is code in the wrong layer?
+              Q4 tests, docs  Are they there, and do they still fit?
+              Q5 performance  Is something clearly slow?
+              Q6 simplicity   What could be left out?
+              Q7 positives    What was done well?
+  acts:       none
+```
+
+JUDGE gets all questions in one call and must answer each one, if only with "nothing found". VERIFY rejects an answer with a gap. So the AI can still judge wrongly, but it cannot silently skip a question.
+
+### Where the duties of code-standards-reviewer go
+
+| Duty today | Step | In version 1 |
+|---|---|---|
+| Find what changed and its kind | SCOPE, GATHER | yes |
+| Read `CLAUDE.md` and the documents it refers to | RULES | yes |
+| Run lint | MEASURE | yes |
+| Indentation, naming | MEASURE where a tool exists, else JUDGE Q2 | yes |
+| Error handling | JUDGE Q1 | yes |
+| Architecture | MEASURE (imports), JUDGE Q3 | yes |
+| Tests and documentation | RELATE (there?), JUDGE Q4 (good?) | yes |
+| Performance | JUDGE Q5 | yes |
+| Unneeded complexity | JUDGE Q6 | yes |
+| Large changes: each file, then the whole | SPLIT, second JUDGE | yes |
+| A source for each finding | JUDGE, VERIFY | yes |
+| Structured report | REPORT | yes |
+| Recognise a request that is not a review | current agent | no |
+| Review plans before the implementation | needs its own profile | no |
+| Post the review on GitHub | ACT | no |
+| Pass systemic problems to the coordinator | ACT | no |
+
+## 6. One finding on its way through the steps
+
+A change renames the setting `MAX_TIME` to `MAX_SECS` in `settings.sh`.
+
+```
+  SCOPE     settings.sh (shell script, changed)
+  RULES     R1 "set -euo pipefail at the top of every script"  (CLAUDE.md)
+            ...
+  GATHER    the changed lines and the function around them
+  RELATE    backup.sh line 12 still uses MAX_TIME
+  MEASURE   lint: clean     tests: NOT RUN, no test for backup.sh
+  SPLIT     1 package
+  JUDGE     Q1: backup.sh line 12 will stop, the variable no longer exists
+            please run: bash backup.sh --dry-run
+  PROBE     "MAX_TIME: unbound variable", exit code 1
+  VERIFY    line exists: yes    output attached: yes    -> accepted, "tested"
+  REPORT    1 error, tested. Lint clean. backup.sh has no test.
+```
+
+## 7. The same steps for other agents
+
+A first guess, to check that the steps are general enough. Only the profile changes:
+
+| Step | cc-reviewer | cc-tester | cc-security | cc-researcher |
+|---|---|---|---|---|
+| SCOPE | the change | code without tests | the change, entry points | the question |
+| RULES | coding standards | test conventions | security baseline | source rules (T1 to T5) |
+| GATHER | diff | code to test | diff, configuration | documents |
+| RELATE | users of a name | existing tests | data flow by name | earlier research |
+| MEASURE | lint, tests | coverage | secret and dependency scan | link check |
+| JUDGE | what is wrong? | which cases are missing? | how could it be attacked? | what do the sources say? |
+| PROBE | try it | run the new test, break the code | harmless proof | look it up again |
+| VERIFY | line and rule exist | test fails when the code is broken | proof attached | source exists |
+| REPORT | findings | tests and gaps | findings by severity | answer with sources |
+
+A tester also writes files. That is probably a new step (WRITE), so the list will grow with real needs.
+
+**Against building too much:** only the contracts (input and output) are general from the start. The scripts are written for `cc-reviewer` first, and are made general when a second agent really uses them. `cc-tester` would be the proof.
+
+## 8. Independent of the AI client
+
+Only JUDGE needs an AI, and it is text in, text out. The scripts collect everything before and run the PROBE commands after, so the AI client needs no tools and no access to the project.
+
+```
+   package + questions
+          |
+          v
+   +--------------+      claude | codex | vibe | agy | ...
+   |    JUDGE     | <--- one small connector per client
+   +--------------+
+          |
+          v
+   answers in the same fixed form ---> VERIFY (same checks for every client)
+```
+
+- The context names the client. Without a setting it is the one the project already uses.
+- `delegate.sh` already calls `codex`, `vibe` and `agy` without tools and with a limit. A connector for `claude` is missing.
+- No silent switch to another client: if the chosen one fails, JUDGE reports `NOT RUN`.
+- The report names the client and model that judged.
+- GATHER and RELATE must apply the deny list before they copy text into a package. Afterwards the path is gone, and a check by path no longer works.
+- SPLIT uses the input limit of the client (`agy`: 180 KB).
+- Same format does not mean same quality. Each client has to pass the comparison before it is recommended for a profile.
+
+## 9. What exists already
+
+| Step | Existing part |
+|---|---|
+| SCOPE, GATHER | `git`; issue and PR lookup in the `project-board` providers |
+| MEASURE | `CC_LINT_COMMAND`, `CC_TEST_COMMAND`, `fitness-checks.sh` of the language packs |
+| VERIFY | planned in the `grounding` engine (#434): whether referenced paths exist. The engine has no checks yet |
+| Pattern | `smoke-test/scripts/`, the first skill split into steps (#196) |
+
+RULES, RELATE, SPLIT, VERIFY and the finding format are new.
+
+## 10. How we compare
+
+The same 10 past changes, 3 runs per agent, same model. Some changes have planted faults, also faults spread over several files, and some are clean.
+
+| Measure | cc-reviewer passes if |
+|---|---|
+| Mistakes | it finds at least as many planted faults, with no more false alarms |
+| Tokens | it uses at most half |
+| Time | it is at least 30% faster |
+
+The numbers are proposals and must be fixed before the first build. The probe rounds make the token goal harder. Missing a real fault is worse than missing that goal.
+
+## 11. Decisions
+
+Decided:
+
+1. **One script is in charge** and calls the AI for JUDGE. If the AI started the scripts, it could skip one again.
+2. **PROBE runs in a throwaway copy** of the project, with the safety hooks and a time limit. No container in version 1. See the [step contracts](cc-agents-step-contracts.md), section 7.
+3. **Claude first.** The format is independent of the client from the start. Version 1 is built and compared with Claude only, then `codex` as the proof.
+
+Open:
+
+4. **How are rules numbered?** `CLAUDE.md` is free text. Proposal: the script takes each list item under a rules heading as one rule, and passes the rest along as plain text.
+5. **Issue criteria.** The current agent does not check them. Proposal: not in version 1, `acceptance-verification` does that.
+
+The exact input and output of each step: [cc-agents-step-contracts.md](cc-agents-step-contracts.md).
