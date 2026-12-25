@@ -38,7 +38,7 @@ Large input, short answer, easy to check:
 bash .claude/skills/delegate/delegate.sh vibe "Which test failed first, and with what error?" build/ci.log
 ```
 
-Use the first supported client in `CC_DELEGATE_CLIENTS` (order of preference). To delegate a command's output, write it to a file inside the project first.
+Use the first client in `CC_DELEGATE_CLIENTS` (order of preference). To delegate a command's output, write it to a file inside the project first.
 
 | Exit | Meaning |
 |------|---------|
@@ -60,21 +60,25 @@ In the project's `cognitive-core.conf`. Environment variables and user defaults 
 |----------|---------|---------|
 | `CC_DELEGATE_CLIENTS` | *(empty: off)* | Clients that may be used, in order of preference |
 | `CC_DELEGATE_DENY` | *(empty)* | Globs added to the built-in deny list |
-| `CC_DELEGATE_MAX_PRICE` | `0.25` | Price limit per call, in dollars |
-| `CC_DELEGATE_MAX_TURNS` | `3` | Turn limit per call |
+| `CC_DELEGATE_MAX_PRICE` | `0.25` | `vibe`: price limit per call, in dollars |
+| `CC_DELEGATE_MAX_TURNS` | `3` | `vibe`: turn limit per call |
+| `CC_DELEGATE_MAX_TOKENS` | `200000` | `codex`: token limit per call, input included |
+| `CC_DELEGATE_MAX_SECONDS` | `120` | `agy`: time limit per call |
 
 **Deny list.** The built-in list covers `.env` files, private keys, certificates, and credential, secret, password and token files, `.git`, cloud and tool credentials, and `cognitive-core.conf` itself; a project cannot remove entries. Globs match at any depth, ignore case, and cover everything below a matching directory: `licensed/**`, `*.csv`, `data/**/raw`. For a path with a space write `?`: `customer?data/**`. Unsupported syntax (braces, commas, quotes, `!`, `~`, `$`, `..`) is an error. Also refused: files outside the project (symlinks are resolved first), files with several hard links, and files containing a private key.
 
-**Price limit.** Clients check it between turns, using their own price table. One turn can exceed it, and a model without a price in that table is not limited by it. Input is capped at 1 MiB per call.
+**Limits.** Each client enforces what it can. Price and tokens are checked after each model response, so one response can exceed them. With no tools a call normally takes one response, so the input size decides the cost.
 
 ## Supported Clients
 
-A client is supported only if it can enforce both read-only mode and a budget.
+| Client | Tools off through | Limit | Largest input |
+|--------|-------------------|-------|---------------|
+| Mistral Vibe (`vibe`) | `--disabled-tools '*'` | price, turns | 1 MiB |
+| OpenAI Codex CLI (`codex`) | every file, shell and web tool disabled by name, read-only sandbox | tokens | 1 MiB |
+| Google Antigravity (`agy`) | agent with an empty tool list, plus deny rules for every action | time only | 180 KB |
 
-| Client | Status |
-|--------|--------|
-| Mistral Vibe (`vibe`) | Supported: plan agent, all tools disabled, `--max-price`, `--max-turns` |
-| OpenAI Codex CLI (`codex`) | Not supported: read-only sandbox, but no verified price or turn limit |
-| Google Antigravity (`agy`) | Not supported: plan mode, but no price or turn limit |
-
-The client gets the file text in its prompt and runs without tools in an empty directory, so it cannot read, edit or run anything in the project.
+- Every client gets the file text in its prompt and runs in an otherwise empty directory, so it cannot read, edit or run anything in the project.
+- `agy` has no price or token limit. It cuts longer prompts silently, so the script refuses them. It needs `python3`.
+- `codex` ignores the user's `config.toml`, so it uses its default model.
+- A client must be on `PATH`. One installed with `npm -g` is tied to that Node version when `nvm` is used.
+- Checked with vibe 2.24, codex 0.179 and agy 1.6. A newer version could add a tool that these options do not cover: check again after a major update.

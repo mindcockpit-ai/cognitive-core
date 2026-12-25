@@ -137,7 +137,8 @@ shift 2
 
 # ---- Settings: only from the conf of the project we are in ----
 unset GIT_DIR GIT_WORK_TREE
-unset CC_DELEGATE_CLIENTS CC_DELEGATE_DENY CC_DELEGATE_MAX_PRICE CC_DELEGATE_MAX_TURNS
+unset CC_DELEGATE_CLIENTS CC_DELEGATE_DENY CC_DELEGATE_MAX_PRICE CC_DELEGATE_MAX_TURNS \
+    CC_DELEGATE_MAX_TOKENS CC_DELEGATE_MAX_SECONDS
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || ROOT=$(pwd)
 ROOT=$(CDPATH='' cd -P "$ROOT" && pwd -P)
 # A conf that fails to load is a refusal (exit 2), not a client failure
@@ -152,12 +153,12 @@ done
 trap - EXIT
 IFS=$' \t\n'
 
-# ---- Client: known, able to enforce the rules, enabled, installed ----
+# ---- Client: known, enabled, installed ----
 case "$CLIENT" in
-    vibe) ;;
-    codex) die "client 'codex' is not supported: no verified price or turn limit" ;;
-    agy)   die "client 'agy' is not supported: it has no price or turn limit" ;;
-    *)     die "unknown client '${CLIENT}' (supported: vibe)" ;;
+    vibe|codex) ;;
+    # agy cuts longer prompts at about 190 KB without an error
+    agy) MAX_INPUT_BYTES=180000 ;;
+    *) die "unknown client '${CLIENT}' (supported: vibe, codex, agy)" ;;
 esac
 [ -n "${CC_DELEGATE_CLIENTS:-}" ] \
     || die "delegation is off: CC_DELEGATE_CLIENTS is not set in ${ROOT}/cognitive-core.conf"
@@ -167,11 +168,17 @@ case " $(printf '%s' "$CC_DELEGATE_CLIENTS" | tr '\n\t' '  ') " in
 esac
 CLIENT_BIN=$(type -P "$CLIENT") || die "client '${CLIENT}' is not installed (not on PATH)"
 
+[ "$CLIENT" != agy ] || type -P python3 >/dev/null || die "client 'agy' needs python3"
+
 MAX_PRICE="${CC_DELEGATE_MAX_PRICE:-0.25}"
-MAX_TURNS="${CC_DELEGATE_MAX_TURNS:-3}"
 [[ $MAX_PRICE =~ ^[0-9]+(\.[0-9]+)?$ && $MAX_PRICE =~ [1-9] ]] \
     || die "CC_DELEGATE_MAX_PRICE must be a positive number: ${MAX_PRICE}"
-[[ $MAX_TURNS =~ ^[1-9][0-9]*$ ]] || die "CC_DELEGATE_MAX_TURNS must be a positive integer: ${MAX_TURNS}"
+MAX_TURNS="${CC_DELEGATE_MAX_TURNS:-3}"
+MAX_TOKENS="${CC_DELEGATE_MAX_TOKENS:-200000}"
+MAX_SECONDS="${CC_DELEGATE_MAX_SECONDS:-120}"
+for limit in MAX_TURNS MAX_TOKENS MAX_SECONDS; do
+    [[ ${!limit} =~ ^[1-9][0-9]*$ ]] || die "CC_DELEGATE_${limit} must be a positive integer: ${!limit}"
+done
 
 # ---- Prompt: all files are checked before anything runs ----
 check_project_globs
@@ -192,16 +199,69 @@ mkdir "${WORK}/empty"
 # A zero-width space after every @ stops that; it is removed from the answer.
 LC_ALL=C sed "s/@/@${ZWSP}/g" "${WORK}/raw" > "${WORK}/prompt"
 [ "$(wc -c < "${WORK}/prompt")" -le "$MAX_INPUT_BYTES" ] \
-    || die "input is larger than ${MAX_INPUT_BYTES} bytes, send a smaller part"
+    || die "input is larger than ${MAX_INPUT_BYTES} bytes, the limit for ${CLIENT}: send a smaller part"
+
+# ---- Clients ----
+# Each function reads the prompt on stdin and prints the answer. "Read-only" is
+# not enough: a client that can open files can open a denied one. So every tool
+# that reaches files, the shell or the network is off. An option that a client
+# no longer knows makes it fail, not run with the tool on.
+
+# Checked with vibe 2.24: an empty -p reads stdin; '*' includes MCP tools
+run_vibe() {
+    "$CLIENT_BIN" -p --agent plan --disabled-tools '*' \
+        --max-price "$MAX_PRICE" --max-turns "$MAX_TURNS" --output text
+}
+
+# Checked with codex 0.179. Its read-only sandbox alone still lets the model
+# read any file, so the tools are switched off one by one.
+run_codex() {
+    local feature args=()
+    for feature in shell_tool unified_exec view_image apps plugins browser_use computer_use \
+        image_generation multi_agent goals hooks sleep_tool tool_suggest code_mode_host; do
+        args+=(--disable "$feature")
+    done
+    "$CLIENT_BIN" exec --sandbox read-only --ephemeral --skip-git-repo-check \
+        --ignore-user-config --ignore-rules --no-subagents "${args[@]}" -c 'web_search="disabled"' \
+        -c "features.rollout_budget={enabled=true,limit_tokens=${MAX_TOKENS},reminder_at_remaining_tokens=[]}" -
+}
+
+# Checked with agy 1.6. An agent with an empty tool list removes the tools, and
+# the deny rules block them a second time. Text mode ignores stdin, so the
+# prompt goes in as JSON. A timeout still exits 0: only finished_reason shows it.
+run_agy() {
+    mkdir -p .agents/agents
+    printf '%s\n' '---' 'name: cc-delegate' 'description: Answers from the message only' 'tools: []' \
+        'mainAgent: true' 'subagent: false' '---' '' '# System Prompt' \
+        'Answer the question from the text in the message only.' > .agents/agents/cc-delegate.md
+    python3 -I -c '
+import json, sys
+text = sys.stdin.buffer.read().decode("utf-8", "replace")
+print(json.dumps({"event": "user", "message": {"content": text}}))' > "${WORK}/agy.in"
+    "$CLIENT_BIN" --no-server --disable-slash-commands --agent cc-delegate --settings \
+        '{"permissions":{"allow":[],"ask":[],"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","command(*)","unsandboxed(*)","mcp(*)"]}}' \
+        --input-format stream-json --output-format stream-json --print-timeout "${MAX_SECONDS}s" \
+        < "${WORK}/agy.in" > "${WORK}/agy.out"
+    python3 -I -c '
+import json, sys
+result = {}
+for line in sys.stdin.buffer:
+    event = json.loads(line)
+    if event.get("event") == "result":
+        result = event["result"]
+reason = result.get("finished_reason") or result.get("error")
+if result.get("status") != "SUCCESS" or reason:
+    sys.exit("agy did not finish: %s" % (reason or "no result"))
+sys.stdout.buffer.write(result.get("response", "").encode("utf-8", "replace"))' < "${WORK}/agy.out"
+}
 
 # ---- Run ----
-# Verified with vibe 2.24: an empty -p reads the prompt from stdin, and
-# --disabled-tools '*' removes every tool, including MCP tools. The ceiling keeps
-# git context out of the prompt when TMPDIR is inside a repository.
-rc=0
-(cd "${WORK}/empty" && GIT_CEILING_DIRECTORIES="$WORK" exec "$CLIENT_BIN" -p --agent plan --disabled-tools '*' \
-    --max-price "$MAX_PRICE" --max-turns "$MAX_TURNS" --output text) \
-    < "${WORK}/prompt" > "${WORK}/answer" 2> "${WORK}/errors" || rc=$?
+# The ceiling keeps git context out of the prompt when TMPDIR is in a repository
+export GIT_CEILING_DIRECTORIES="$WORK"
+set +e
+(set -e; cd "${WORK}/empty"; "run_${CLIENT}") < "${WORK}/prompt" > "${WORK}/answer" 2> "${WORK}/errors"
+rc=$?
+set -e
 if [ "$rc" -ne 0 ]; then
     tail -n 20 "${WORK}/errors" >&2
     die "client '${CLIENT}' failed (exit ${rc})" 1

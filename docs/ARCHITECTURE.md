@@ -144,7 +144,7 @@ Progressive disclosure: concise `SKILL.md` (under 500 lines), detail in `referen
 | project-board | Provider layer (GitHub Projects, Jira, YouTrack) via `_provider-lib.sh`; approval gate; `pr/pr-guard.sh` PR lifecycle rules; `validate-prompt.sh` prompt linter (stochastic vulnerability check + path grounding) |
 | smoke-test | Reference implementation of ability-type decomposition (`scripts/`) |
 | fitness | Weighted quality score used by the CI gates |
-| delegate | `delegate.sh` hands read-only questions to another local AI client; deny list, no tools, budget per call; off unless `CC_DELEGATE_CLIENTS` is set |
+| delegate | `delegate.sh` hands read-only questions to another local AI client; deny list, no tools, limit per call (`vibe`, `codex`, `agy`); off unless `CC_DELEGATE_CLIENTS` is set |
 
 ### Python Helpers
 
