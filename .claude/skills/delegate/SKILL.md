@@ -11,7 +11,7 @@ catalog_description: Delegate small read-only jobs to other local AI clients, wi
 
 Reading a long log to find one failing line costs this session tokens it does not need to keep. `delegate.sh` sends the question and the files to another AI client and returns only the answer.
 
-Everything you pass **leaves the machine** and goes to that client's vendor. Free tiers may train on it. The client may also keep the text in its own local session log.
+Everything you pass **leaves the machine** and goes to that client's vendor. Free tiers may train on it. `vibe` and `agy` also keep the text in their session logs in your home directory; `codex` does not.
 
 ## When to Delegate
 
@@ -74,11 +74,13 @@ In the project's `cognitive-core.conf`. Environment variables and user defaults 
 | Client | Tools off through | Limit | Largest input |
 |--------|-------------------|-------|---------------|
 | Mistral Vibe (`vibe`) | `--disabled-tools '*'` | price, turns | 1 MiB |
-| OpenAI Codex CLI (`codex`) | every file, shell and web tool disabled by name, read-only sandbox | tokens | 1 MiB |
+| OpenAI Codex CLI (`codex`) | every file, shell and web tool disabled by name, read-only sandbox | tokens | 1 MiB, less with the default token limit |
 | Google Antigravity (`agy`) | agent with an empty tool list, plus deny rules for every action | time only | 180 KB |
 
-- Every client gets the file text in its prompt and runs in an otherwise empty directory, so it cannot read, edit or run anything in the project.
+- Every client gets the file text in its prompt and runs in its own empty git repository, so it cannot read, edit or run anything in the project.
 - `agy` has no price or token limit. It cuts longer prompts silently, so the script refuses them. It needs `python3`.
+- `agy` is refused when `agy mcp list` shows a server: no rule stops the model from reading that server's resources. Your agy hooks and rules are not used.
 - `codex` ignores the user's `config.toml`, so it uses its default model.
+- Your own `AGENTS.md` for `vibe` and `codex` is still sent with every call. `vibe` also starts your MCP servers and loads your custom tools, but the model cannot call them.
 - A client must be on `PATH`. One installed with `npm -g` is tied to that Node version when `nvm` is used.
 - Checked with vibe 2.24, codex 0.180 and agy 1.6. A newer version could add a tool that these options do not cover: check again after a major update.

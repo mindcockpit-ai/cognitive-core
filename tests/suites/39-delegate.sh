@@ -23,6 +23,7 @@ T="$(cd "$T" && pwd -P)"
 trap 'chmod -R u+w "$T" 2>/dev/null || true; rm -rf "$T"' EXIT
 
 mkdir -p "$T/home" "$T/tmp" "$T/log" "$T/stubs" "$T/stubs-novibe" "$T/tools" "$T/outside"
+REAL_PYTHON="$(python3 -c 'import sys; print(sys.executable)')"
 export HOME="$T/home"
 export TMPDIR="$T/tmp"
 export STUB_LOG="$T/log"
@@ -34,11 +35,16 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 # ---- Stubs ----
 cat > "$T/stubs/vibe" << 'STUB'
 #!/bin/sh
+if [ "${1:-} ${2:-}" = "mcp list" ]; then
+    if [ -f "$STUB_LOG/mcp" ]; then cat "$STUB_LOG/mcp"; else echo "No MCP servers configured."; fi
+    exit 0
+fi
 printf '%s\n' "${0##*/}" >> "$STUB_LOG/ran"
 for a in "$@"; do printf '%s\n' "$a"; done > "$STUB_LOG/args"
 pwd -P > "$STUB_LOG/cwd"
 ls -A > "$STUB_LOG/listing"
-if [ -d .agents ]; then cat .agents/agents/*.md > "$STUB_LOG/agent"; fi
+git rev-parse --show-toplevel > "$STUB_LOG/toplevel"
+if [ -d .agents ]; then ls .agents/agents > "$STUB_LOG/agent-files"; cat .agents/agents/* > "$STUB_LOG/agent"; fi
 cat > "$STUB_LOG/stdin"
 if [ -f "$STUB_LOG/reply-err" ]; then cat "$STUB_LOG/reply-err" >&2; fi
 if [ -f "$STUB_LOG/reply" ]; then cat "$STUB_LOG/reply"; else echo "STUB-ANSWER"; fi
@@ -52,9 +58,11 @@ for c in codex agy; do
 done
 
 # A PATH with the needed tools and certainly no real client
-for tool in bash sh git cat ls sed grep find mktemp rm mkdir dirname basename readlink wc tr tail env python3; do
+for tool in bash sh git cat ls sed grep find mktemp rm mkdir dirname basename readlink wc tr tail env mv; do
     ln -s "$(type -P "$tool")" "$T/tools/$tool"
 done
+# The interpreter itself: a version manager shim needs the real HOME
+ln -s "$REAL_PYTHON" "$T/tools/python3"
 
 # ---- Helpers ----
 RC=0 OUT="" ERR=""
@@ -66,7 +74,8 @@ reset_stub() { rm -f "$STUB_LOG"/*; }
 run_in() {
     local dir="$1"
     shift
-    rm -f "$STUB_LOG/ran" "$STUB_LOG/args" "$STUB_LOG/cwd" "$STUB_LOG/listing" "$STUB_LOG/stdin"
+    rm -f "$STUB_LOG/ran" "$STUB_LOG/args" "$STUB_LOG/cwd" "$STUB_LOG/listing" "$STUB_LOG/stdin" \
+        "$STUB_LOG/toplevel" "$STUB_LOG/agent" "$STUB_LOG/agent-files"
     RC=0
     (cd "$dir" && PATH="$STUB_PATH" "$T/tools/bash" "$DELEGATE" "$@") \
         < /dev/null > "$T/out" 2> "$T/err" || RC=$?
@@ -520,7 +529,8 @@ case "$cwd" in
     "$T/tmp"/*) _pass "working directory is outside the project" ;;
     *) _fail "working directory is outside the project" "$cwd" ;;
 esac
-assert_eq "working directory is empty" "" "$(cat "$STUB_LOG/listing")"
+assert_eq "working directory is an empty repository" ".git" "$(cat "$STUB_LOG/listing")"
+assert_eq "it is its own git root, no outer repository is searched" "$cwd" "$(cat "$STUB_LOG/toplevel")"
 assert_contains "question arrives on stdin" "$(sent)" "Question: Which test failed?"
 assert_contains "file content arrives on stdin" "$(sent)" "LOG-LINE-MARKER"
 assert_not_contains "question is not in the arguments" "$(cat "$STUB_LOG/args")" "Which test failed?"
@@ -614,61 +624,127 @@ assert_eq "no temporary directory is left behind" "" "$(ls -A "$T/tmp")"
 # Section 6b: the codex and agy calls
 # =============================================================================
 
-set_conf 'CC_DELEGATE_CLIENTS="codex agy"' 'CC_DELEGATE_MAX_TOKENS="777"' 'CC_DELEGATE_MAX_SECONDS="9"'
+# Exact arguments: an added option can switch a tool back on.
+# The limits come from the defaults, not from the environment.
+set_conf 'CC_DELEGATE_CLIENTS="codex agy"'
+export CC_DELEGATE_MAX_TOKENS=999999 CC_DELEGATE_MAX_SECONDS=999999
 
 run codex "Which test failed?" ci.log
 assert_eq "codex: answer on stdout" "0 STUB-ANSWER codex " "$RC $OUT $(ran)"
-args="$(tr '\n' ' ' < "$STUB_LOG/args")"
-assert_contains "codex: read-only, user config and rules ignored" "$args" \
-    "exec --sandbox read-only --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules --no-subagents "
-for feature in shell_tool unified_exec view_image apps plugins browser_use computer_use \
-    image_generation multi_agent goals hooks sleep_tool tool_suggest code_mode_host; do
-    assert_contains "codex: ${feature} is off" "$args" "--disable ${feature} "
-done
-assert_contains "codex: web search is off" "$args" '-c web_search="disabled" '
-assert_contains "codex: token limit is passed" "$args" "limit_tokens=777,"
-assert_not_contains "codex: sandbox is never bypassed" "$args" "dangerously"
+want="$(
+    printf '%s\n' exec --sandbox read-only --ephemeral --skip-git-repo-check \
+        --ignore-user-config --ignore-rules --no-subagents
+    for feature in shell_tool unified_exec view_image apps plugins browser_use computer_use \
+        image_generation multi_agent goals hooks sleep_tool tool_suggest code_mode_host; do
+        printf '%s\n' --disable "$feature"
+    done
+    printf '%s\n' --web-search disabled \
+        -c 'features.rollout_budget={enabled=true,limit_tokens=200000,reminder_at_remaining_tokens=[]}' -
+)"
+assert_eq "codex: exact arguments, default limit" "$want" "$(cat "$STUB_LOG/args")"
 assert_contains "codex: question and content arrive on stdin" "$(sent)" "LOG-LINE-MARKER"
-assert_not_contains "codex: content is not in the arguments" "$args" "LOG-LINE-MARKER"
-assert_eq "codex: working directory is empty" "" "$(cat "$STUB_LOG/listing")"
+assert_eq "codex: working directory is an empty repository" ".git" "$(cat "$STUB_LOG/listing")"
 
 agy_reply() { printf '{"event":"init","init":{}}\n{"event":"result","result":%s}\n' "$1" > "$STUB_LOG/reply"; }
 agy_reply '{"status":"SUCCESS","response":"line \"one\"\nna\u00efve"}'
 run agy 'Say "hi"' ci.log
 assert_eq "agy: answer is decoded" $'0 line "one"\nna\xc3\xafve agy ' "$RC $OUT $(ran)"
-args="$(tr '\n' ' ' < "$STUB_LOG/args")"
-assert_contains "agy: runs the agent without tools" "$args" "--agent cc-delegate "
-assert_contains "agy: that agent has an empty tool list" "$(cat "$STUB_LOG/agent")" "tools: []"
-for action in read_file write_file read_url execute_url download_url command unsandboxed mcp; do
-    assert_contains "agy: ${action} is denied" "$args" "\"${action}(*)\""
-done
-assert_contains "agy: time limit is passed" "$args" "--print-timeout 9s "
-assert_not_contains "agy: permissions are never skipped" "$args" "dangerously"
+want="$(printf '%s\n' --no-server --disable-slash-commands --agent cc-delegate --settings \
+    '{"permissions":{"allow":[],"ask":[],"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","command(*)","unsandboxed(*)","mcp(*)"]}}' \
+    --input-format stream-json --output-format stream-json --print-timeout 120s)"
+assert_eq "agy: exact arguments, default limit" "$want" "$(cat "$STUB_LOG/args")"
+assert_eq "agy: one agent file" "cc-delegate.md" "$(cat "$STUB_LOG/agent-files")"
+assert_eq "agy: exact agent: no tools, nothing from the user's setup" "$(printf '%s\n' '---' 'name: cc-delegate' \
+    'description: Answers from the message only' 'tools: []' 'mainAgent: true' 'subagent: false' \
+    'inheritCustomizations: false' '---' '' '# System Prompt' \
+    'Answer the question from the text in the message only.')" "$(cat "$STUB_LOG/agent")"
 assert_contains "agy: the prompt is one JSON message" "$(sent)" '{"event": "user", "message": {"content": "Answer the'
 assert_contains "agy: quotes in the question are encoded" "$(sent)" 'Say \"hi\"'
 assert_contains "agy: content arrives on stdin" "$(sent)" "LOG-LINE-MARKER"
+unset CC_DELEGATE_MAX_TOKENS CC_DELEGATE_MAX_SECONDS
+
+set_conf 'CC_DELEGATE_CLIENTS="codex agy"' 'CC_DELEGATE_MAX_TOKENS="777"' 'CC_DELEGATE_MAX_SECONDS="9"'
+run codex "q" ci.log
+assert_contains "codex: configured token limit is passed" "$(cat "$STUB_LOG/args")" "limit_tokens=777,"
+run agy "q" ci.log
+assert_contains "agy: configured time limit is passed" "$(tr '\n' ' ' < "$STUB_LOG/args")" "--print-timeout 9s "
+
+# The model could read the resources of a configured MCP server
+for list in "m  stdio  enabled  /bin/server" "" $'No MCP servers configured.\nm  stdio'; do
+    printf '%s\n' "$list" > "$STUB_LOG/mcp"
+    run agy "q" ci.log
+    assert_eq "agy: not run when MCP servers are listed or unclear: '${list}'" "1  " "$RC $OUT $(ran)"
+    assert_contains "agy: the reason is named: '${list}'" "$ERR" "MCP servers configured"
+done
+rm -f "$STUB_LOG/mcp"
 
 # agy exits 0 in all of these cases
-agy_reply '{"status":"SUCCESS","response":"PARTIAL","finished_reason":"print_timeout"}'
-run agy "q" ci.log
-assert_eq "agy: a timeout fails, the partial answer is not printed" "1 " "$RC $OUT"
-assert_contains "agy: a timeout is named" "$ERR" "print_timeout"
-agy_reply '{"status":"ERROR","response":"X","error":"quota"}'
-run agy "q" ci.log
-assert_eq "agy: an error status fails" "1 " "$RC $OUT"
+for reply in '{"status":"SUCCESS","response":"PARTIAL","finished_reason":"print_timeout"}' \
+    '{"status":"ERROR","response":"X"}' '{"status":"SUCCESS","response":"X","error":"quota"}' \
+    '{"response":"X"}'; do
+    agy_reply "$reply"
+    run agy "q" ci.log
+    assert_eq "agy: not a success, nothing is printed: ${reply}" "1 " "$RC $OUT"
+done
 echo "not json" > "$STUB_LOG/reply"
 run agy "q" ci.log
 assert_eq "agy: unreadable output fails" "1 " "$RC $OUT"
+
 agy_reply '{"status":"SUCCESS","response":"x"}'
 echo 4 > "$STUB_LOG/reply-rc"
-run agy "q" ci.log
-assert_eq "agy: a failing client fails the call" "1 " "$RC $OUT"
-reset_stub
+for client in codex agy; do
+    run "$client" "q" ci.log
+    assert_eq "${client}: a failing client fails the call" "1 " "$RC $OUT"
+    assert_contains "${client}: the exit code is named" "$ERR" "client '${client}' failed (exit 4)"
+done
+rm -f "$STUB_LOG/reply-rc"
 
-head -c 185000 /dev/zero | tr '\0' 'a' > "$P/big.txt"
+mkdir -p "$T/evil"
+echo 'raise SystemExit(7)' > "$T/evil/json.py"
+export PYTHONPATH="$T/evil"
+run agy "q" ci.log
+assert_eq "agy: PYTHONPATH modules are not imported" "0 x" "$RC $OUT"
+unset PYTHONPATH
+
+printf 'BAD-\377-BYTE\n' > "$P/bytes.log"
+agy_reply '{"status":"SUCCESS","response":"a\ud800b"}'
+run agy "q" bytes.log
+assert_eq "agy: invalid UTF-8 in and a lone surrogate out do not fail" "0 a?b" "$RC $OUT"
+
+# Size: agy cuts long prompts without an error, so what counts is what it receives
+agy_reply '{"status":"SUCCESS","response":"x"}'
+head -c 179000 /dev/zero | tr '\0' 'a' > "$P/big.txt"
 run agy "q" big.txt
-expect_refused "agy: input it would cut is refused" "the limit for agy"
-rm -f "$P/big.txt"
+assert_eq "agy: 179000 bytes are accepted" "0 x" "$RC $OUT"
+head -c 181000 /dev/zero | tr '\0' 'a' > "$P/big.txt"
+run codex "q" big.txt
+assert_exit_code "codex: the agy limit does not apply" "0" "$RC"
+run agy "q" big.txt
+expect_refused "agy: 181000 bytes are refused" "the limit for agy"
+head -c 60000 /dev/zero | tr '\0' '@' > "$P/big.txt"
+run agy "q" big.txt
+expect_refused "agy: size is measured after @ grows" "the limit for agy"
+head -c 70000 /dev/zero | LC_ALL=C tr '\0' '\351' > "$P/big.txt"
+run agy "q" big.txt
+expect_refused "agy: size is measured after invalid bytes grow" "the limit for agy"
+rm -f "$P/big.txt" "$P/bytes.log"
+
+mkdir -p "$P/reltmp"
+export TMPDIR=reltmp
+run agy "q" ci.log
+assert_eq "agy: a relative TMPDIR works" "0 x" "$RC $OUT"
+export TMPDIR="$T/tmp"
+rm -rf "$P/reltmp"
+
+mkdir -p "$T/tools-nopy"
+for tool in "$T"/tools/*; do
+    [ "${tool##*/}" = python3 ] || ln -s "$(readlink "$tool")" "$T/tools-nopy/${tool##*/}"
+done
+STUB_PATH="$T/stubs:$T/tools-nopy"
+run agy "q" ci.log
+expect_refused "agy: refused without python3" "needs python3"
+STUB_PATH="$T/stubs:$T/tools"
+
 run codex "q" .env
 expect_refused "codex: the deny list applies" "refused by the deny list"
 run agy "q" .env
@@ -678,6 +754,7 @@ for setting in MAX_TOKENS MAX_SECONDS; do
     run codex "q" ci.log
     expect_refused "invalid limit: ${setting}" "CC_DELEGATE_${setting}"
 done
+reset_stub
 assert_eq "codex and agy leave no temporary directory" "" "$(ls -A "$T/tmp")"
 
 # =============================================================================
