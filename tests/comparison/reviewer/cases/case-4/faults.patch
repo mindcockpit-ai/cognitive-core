@@ -1,0 +1,39 @@
+diff --git a/adapters/_adapter-lib.sh b/adapters/_adapter-lib.sh
+index d8af5e1..ce5755a 100644
+--- a/adapters/_adapter-lib.sh
++++ b/adapters/_adapter-lib.sh
+@@ -137,7 +137,7 @@ _adapter_install_mcp_server() {
+ # Escape a string for safe use as a sed replacement value with | delimiter.
+ # Handles: | & \ / and newlines. POSIX-compatible (BSD + GNU sed).
+ _sed_escape_replacement() {
+-    printf '%s' "$1" | sed -e 's/[|&\\/]/\\&/g'
++    printf '%s' "$1" | sed -e 's/[|&/]/\\&/g'
+ }
+ 
+ # ---- Contract validation ----
+diff --git a/adapters/claude/adapter.sh b/adapters/claude/adapter.sh
+index 0c356e7..a6c21e5 100644
+--- a/adapters/claude/adapter.sh
++++ b/adapters/claude/adapter.sh
+@@ -45,7 +45,7 @@ _adapter_generate_settings() {
+         _esc_arch=$(_sed_escape_replacement "${CC_ARCHITECTURE:-none}")
+         _esc_branch=$(_sed_escape_replacement "${CC_MAIN_BRANCH:-main}")
+         _esc_lint=$(_sed_escape_replacement "${CC_LINT_COMMAND:-echo no-lint}")
+-        _esc_test=$(_sed_escape_replacement "${CC_TEST_COMMAND:-echo no-tests}")
++        _esc_test="${CC_TEST_COMMAND:-echo no-tests}"
+         _esc_teams=$(_sed_escape_replacement "${CC_AGENT_TEAMS:-false}")
+         sed \
+             -e "s|{{CC_PROJECT_NAME}}|${_esc_name}|g" \
+diff --git a/install.sh b/install.sh
+index 16b8a5d..bb1ca08 100755
+--- a/install.sh
++++ b/install.sh
+@@ -813,7 +813,7 @@ if [ "${CC_ENABLE_CICD:-false}" = "true" ]; then
+     ENV_TMPL="${PROJECT_DIR}/cicd/monitoring/.env.template"
+     if [ -f "${SCRIPT_DIR}/cicd/monitoring/.env.template" ] && [ ! -f "$ENV_TMPL" ]; then
+         cp "${SCRIPT_DIR}/cicd/monitoring/.env.template" "$ENV_TMPL"
+-        _esc_pname=$(_sed_escape_replacement "${CC_PROJECT_NAME}")
++        _esc_pname=$(_sed_escape_value "${CC_PROJECT_NAME}")
+         sed -i.bak "s|PROJECT_NAME=myproject|PROJECT_NAME=${_esc_pname}|g" "$ENV_TMPL" 2>/dev/null || \
+             sed -i '' "s|PROJECT_NAME=myproject|PROJECT_NAME=${_esc_pname}|g" "$ENV_TMPL"
+         rm -f "${ENV_TMPL}.bak"

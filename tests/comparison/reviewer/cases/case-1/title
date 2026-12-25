@@ -1,0 +1,1 @@
+feat(hooks): guard against credentials embedded in git remote URLs

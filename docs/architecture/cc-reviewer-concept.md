@@ -213,7 +213,20 @@ RULES, RELATE, SPLIT, VERIFY and the finding format are new.
 
 ## 10. How we compare
 
-The same 10 past changes, 3 runs per agent, same model. Some changes have planted faults, also faults spread over several files, and some are clean.
+In two stages, to keep the token use low. Both agents review the same small past changes, once each, with the same model.
+
+```
+  Stage 1:  2 changes with 3 to 4 planted faults each + 1 clean
+               |
+               +-- clearly worse  -> stop, drop or rework
+               v
+  Stage 2:  3 more changes of the same kind
+               |
+               v
+            decide
+```
+
+Some faults are spread over several files. Every step except JUDGE is tested without AI. The full plan is in #460.
 
 | Measure | cc-reviewer passes if |
 |---|---|

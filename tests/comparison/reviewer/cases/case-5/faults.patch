@@ -1,0 +1,114 @@
+diff --git a/.claude/hooks/_lib.sh b/.claude/hooks/_lib.sh
+index edfe2d3..04da50f 100755
+--- a/.claude/hooks/_lib.sh
++++ b/.claude/hooks/_lib.sh
+@@ -246,7 +246,7 @@ _cc_version_cache_get() {
+ 
+     local src
+     for src in $source_files; do
+-        if [ -f "${CC_PROJECT_DIR}/${src}" ] && [ "${CC_PROJECT_DIR}/${src}" -nt "$cache_file" ]; then
++        if [ -f "${CC_PROJECT_DIR}/${src}" ] && [ "${CC_PROJECT_DIR}/${src}" -ot "$cache_file" ]; then
+             rm -f "$cache_file"
+             return 0
+         fi
+diff --git a/.claude/hooks/angular-version-guard.sh b/.claude/hooks/angular-version-guard.sh
+index 78c5e4f..142d122 100755
+--- a/.claude/hooks/angular-version-guard.sh
++++ b/.claude/hooks/angular-version-guard.sh
+@@ -49,7 +49,7 @@ esac
+ [ -z "$CONTENT" ] && exit 0
+ 
+ # --- Detect Angular version (project-local cache with mtime invalidation, #176) ---
+-NG_VERSION=$(_cc_version_cache_get "angular" "package.json")
++NG_VERSION=$(_cc_version_cache_get "framework" "package.json")
+ 
+ if [ -z "$NG_VERSION" ]; then
+     NG_VERSION=0
+@@ -57,7 +57,7 @@ if [ -z "$NG_VERSION" ]; then
+         NG_VERSION=$(grep '"@angular/core"' "${CC_PROJECT_DIR}/package.json" 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
+         NG_VERSION=${NG_VERSION:-0}
+     fi
+-    _cc_version_cache_set "angular" "$NG_VERSION"
++    _cc_version_cache_set "framework" "$NG_VERSION"
+ fi
+ 
+ [ "$NG_VERSION" -eq 0 ] && exit 0
+diff --git a/.claude/hooks/spring-boot-version-guard.sh b/.claude/hooks/spring-boot-version-guard.sh
+index 085686b..e20cd93 100755
+--- a/.claude/hooks/spring-boot-version-guard.sh
++++ b/.claude/hooks/spring-boot-version-guard.sh
+@@ -55,7 +55,7 @@ esac
+ [ -z "$CONTENT" ] && exit 0
+ 
+ # --- Detect Spring Boot version (project-local cache with mtime invalidation, #176) ---
+-SB_VERSION=$(_cc_version_cache_get "spring-boot" "pom.xml build.gradle build.gradle.kts")
++SB_VERSION=$(_cc_version_cache_get "framework" "pom.xml build.gradle")
+ 
+ if [ -z "$SB_VERSION" ]; then
+     SB_VERSION=0
+@@ -73,7 +73,7 @@ if [ -z "$SB_VERSION" ]; then
+         fi
+     fi
+     SB_VERSION=${SB_VERSION:-0}
+-    _cc_version_cache_set "spring-boot" "$SB_VERSION"
++    _cc_version_cache_set "framework" "$SB_VERSION"
+ fi
+ 
+ [ "$SB_VERSION" -eq 0 ] && exit 0
+diff --git a/core/hooks/_lib.sh b/core/hooks/_lib.sh
+index edfe2d3..04da50f 100755
+--- a/core/hooks/_lib.sh
++++ b/core/hooks/_lib.sh
+@@ -246,7 +246,7 @@ _cc_version_cache_get() {
+ 
+     local src
+     for src in $source_files; do
+-        if [ -f "${CC_PROJECT_DIR}/${src}" ] && [ "${CC_PROJECT_DIR}/${src}" -nt "$cache_file" ]; then
++        if [ -f "${CC_PROJECT_DIR}/${src}" ] && [ "${CC_PROJECT_DIR}/${src}" -ot "$cache_file" ]; then
+             rm -f "$cache_file"
+             return 0
+         fi
+diff --git a/core/hooks/angular-version-guard.sh b/core/hooks/angular-version-guard.sh
+index 78c5e4f..142d122 100755
+--- a/core/hooks/angular-version-guard.sh
++++ b/core/hooks/angular-version-guard.sh
+@@ -49,7 +49,7 @@ esac
+ [ -z "$CONTENT" ] && exit 0
+ 
+ # --- Detect Angular version (project-local cache with mtime invalidation, #176) ---
+-NG_VERSION=$(_cc_version_cache_get "angular" "package.json")
++NG_VERSION=$(_cc_version_cache_get "framework" "package.json")
+ 
+ if [ -z "$NG_VERSION" ]; then
+     NG_VERSION=0
+@@ -57,7 +57,7 @@ if [ -z "$NG_VERSION" ]; then
+         NG_VERSION=$(grep '"@angular/core"' "${CC_PROJECT_DIR}/package.json" 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
+         NG_VERSION=${NG_VERSION:-0}
+     fi
+-    _cc_version_cache_set "angular" "$NG_VERSION"
++    _cc_version_cache_set "framework" "$NG_VERSION"
+ fi
+ 
+ [ "$NG_VERSION" -eq 0 ] && exit 0
+diff --git a/core/hooks/spring-boot-version-guard.sh b/core/hooks/spring-boot-version-guard.sh
+index 085686b..e20cd93 100755
+--- a/core/hooks/spring-boot-version-guard.sh
++++ b/core/hooks/spring-boot-version-guard.sh
+@@ -55,7 +55,7 @@ esac
+ [ -z "$CONTENT" ] && exit 0
+ 
+ # --- Detect Spring Boot version (project-local cache with mtime invalidation, #176) ---
+-SB_VERSION=$(_cc_version_cache_get "spring-boot" "pom.xml build.gradle build.gradle.kts")
++SB_VERSION=$(_cc_version_cache_get "framework" "pom.xml build.gradle")
+ 
+ if [ -z "$SB_VERSION" ]; then
+     SB_VERSION=0
+@@ -73,7 +73,7 @@ if [ -z "$SB_VERSION" ]; then
+         fi
+     fi
+     SB_VERSION=${SB_VERSION:-0}
+-    _cc_version_cache_set "spring-boot" "$SB_VERSION"
++    _cc_version_cache_set "framework" "$SB_VERSION"
+ fi
+ 
+ [ "$SB_VERSION" -eq 0 ] && exit 0

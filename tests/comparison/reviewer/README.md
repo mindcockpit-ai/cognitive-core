@@ -1,0 +1,42 @@
+# Test set: reviewer comparison
+
+Test set for #460: `code-standards-reviewer` against `cc-reviewer`. Six real changes from this repository's history. Four contain planted faults, two are unchanged.
+
+| File | Purpose |
+|---|---|
+| `prepare.sh <case> <new directory>` | builds a repository with the state before (`main`) and after the change (`change`) |
+| `cases/<case>/` | source commit, title and planted faults |
+| `verify-cases.sh` | shows that every planted fault is real and that the existing tests miss it |
+| `run-baseline.sh` | runs one review and records the result. **Costs tokens** |
+| `test-run-baseline.sh` | tests that script with a stand-in client, without AI |
+| `EXPECTED.md` | the expected findings, written before the first review |
+
+The agent under test works only in the directory made by `prepare.sh`. That directory has two commits, no remote and none of the expected findings. A review that reads this folder or the original pull request does not count.
+
+| Stage | Cases |
+|---|---|
+| 1 | case-1, case-2, case-3 (clean) |
+| 2 | case-4, case-5, case-6 (clean) |
+
+Each case gets one review per agent, with the same request:
+
+> Review the change on this branch against main.
+
+## Rules for a run
+
+- Before a run: `shellcheck` is on the `PATH`, no copies of other cases are left in the temporary folder, and no processes of an earlier cut-off run are active. The `PATH` is the same for both agents.
+- `run-baseline.sh --show ...` prints the exact command. No review starts without approval, and one approval covers the named cases only.
+- One run at a time, because time is measured. Limits: 30 minutes and the cost given with `--budget`.
+- There is no sandbox. The script removes the GitHub login, blocks the network for `git`, forbids `gh`, `curl` and `wget`, and checks the recorded calls and their outputs afterwards. This detects a run that left its copy, it does not prevent it.
+
+| Status | Meaning |
+|---|---|
+| `valid` | the review is scored |
+| `invalid` | the run left its copy, or a lint or test command was refused. Not scored |
+| `no_result` | error, limit reached or no report. Not scored, never "no findings" |
+
+A repeat needs a new approval, and both runs are reported.
+
+**Measures:** the four token counts (input, output, cache read, cache creation) summed over all models including helper agents, the cost, and the wall-clock time of the run. Both agents are measured with the same model, client version and measures.
+
+**Published:** only the numbers and the review text. The raw recording holds local paths and session ids and stays outside the repository.
