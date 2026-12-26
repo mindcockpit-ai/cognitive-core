@@ -1,6 +1,6 @@
 # cc- agents: input and output of each step
 
-Status: SCOPE, RULES, GATHER, RELATE and SPLIT are built (`core/cc-steps/cc_steps.py`), the other steps are a draft. Tracked in #460. Belongs to [cc-reviewer-concept.md](cc-reviewer-concept.md).
+Status: SCOPE, RULES, GATHER, RELATE, MEASURE and SPLIT are built (`core/cc-steps/`), the other steps are a draft. Tracked in #460. Belongs to [cc-reviewer-concept.md](cc-reviewer-concept.md).
 
 ## 1. Who prepares input for whom
 
@@ -153,7 +153,19 @@ Limits: 10 places per kind and 15 KB together. `cut` counts what was left out. L
 
 - **Input:** `scope.json`, the commands from the context
 - **Output:** one result per tool. A missing tool is `NOT_RUN`, never "clean". This includes a lint command that falls back to a weaker check.
-- **Tests:** only the matching ones (changed, or naming a changed file or its folder), at most 6 and 4 at a time. The others are listed as `NOT_RUN`. A failed test is repeated on the main branch and marked `new` or `also on main`.
+- **Lint:** the changed files. Messages that are also on main are only counted.
+- **Tests:** only the matching ones: changed, naming a changed file, or named like its folder. At most 6, 4 at a time, 5 minutes each and 6 minutes together. The others are `NOT_RUN`.
+- **Only tests that the project's own test command would run** are started, never any other script in the test folder. When the command cannot run a single test, the complete command runs within the time limit.
+- **Copies:** every test gets its own throwaway copy and temporary folder. Files that git does not know, such as installed packages in the project folder, are missing there.
+- `exit` is the exit code, `reason` says what it means:
+
+| After a failure | `reason` |
+|---|---|
+| passes on main, fails again when repeated | `NEW failure` |
+| passes on main, passes when repeated | `UNSTEADY` |
+| fails on main too | says whether there are new failing lines, and shows only those |
+
+The result can differ between two runs, because tests can. All other script steps give the same output for the same input.
 
 ```json
 {"step": "MEASURE", "format": 1, "status": "PARTIAL", "reason": "tests not run",

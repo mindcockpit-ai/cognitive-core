@@ -20,7 +20,7 @@ check_case() {
     bash "${HERE}/prepare.sh" "case-${n}" "${WORK}/case-${n}"
     for run in a b; do
         python3 -I "$STEPS" collect --repo "${WORK}/case-${n}" --base main --head change \
-            --profile "$PROFILE" --out "${WORK}/${run}-${n}" > "${WORK}/log-${run}-${n}"
+            --profile "$PROFILE" --skip-measure --out "${WORK}/${run}-${n}" > "${WORK}/log-${run}-${n}"
     done
     echo "case-${n}: $(grep '^P[0-9]' "${WORK}/log-a-${n}" | tr '\n' ' ')"
     diff -r "${WORK}/a-${n}" "${WORK}/b-${n}" > /dev/null || { echo "  DIFFERENT on the second run"; bad=1; }

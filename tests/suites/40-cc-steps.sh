@@ -31,7 +31,7 @@ save() {
 # collect <repo> <run folder> [profile]: sets RC and OUT
 collect() {
     RC=0
-    OUT=$(python3 -I "$STEPS" collect --repo "$1" --base main --profile "${3:-$PROFILE}" --out "$2" 2>&1) || RC=$?
+    OUT=$(python3 -I "$STEPS" collect --repo "$1" --base main --profile "${3:-$PROFILE}" --out "$2" --skip-measure 2>&1) || RC=$?
 }
 # q <run folder> <file> <python expression over d>
 q() {
@@ -255,7 +255,7 @@ assert_eq "failure: a deny list that cannot be read stops the run" "1" "$RC"
 assert_contains "failure: and says why" "$OUT" "CC_DELEGATE_DENY in cognitive-core.conf cannot be read safely"
 
 # ---- One deny list for delegate and the steps ----
-assert_eq "deny list: same entries as delegate.sh" "same" "$(python3 -I - "$STEPS" "${ROOT_DIR}/core/skills/delegate/delegate.sh" << 'EOF'
+assert_eq "deny list: same entries as delegate.sh" "same" "$(python3 -I - "${ROOT_DIR}/core/cc-steps/cc_base.py" "${ROOT_DIR}/core/skills/delegate/delegate.sh" << 'EOF'
 import re, sys
 steps, delegate = (open(p).read() for p in sys.argv[1:])
 ours = " ".join(re.findall(r'^DENY_\w+ = """(.*?)"""', steps, re.S | re.M)).split()

@@ -56,6 +56,7 @@ suite_pretty_name() {
         36-zsh-sourcing.sh) echo "zsh Sourcing" ;;
         39-delegate.sh) echo "Delegate Skill" ;;
         40-cc-steps.sh) echo "Script Steps of cc- Agents" ;;
+        41-cc-measure.sh) echo "Measure Step of cc- Agents" ;;
         *) echo "$1" ;;
     esac
 }

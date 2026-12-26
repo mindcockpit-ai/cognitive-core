@@ -1,0 +1,367 @@
+"""Shared parts of the cc- steps: deny list, git access, files and the run folder (#460)."""
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import re
+import subprocess
+import unicodedata
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
+
+Json = Dict[str, Any]
+Span = Tuple[int, int]
+
+MAX_FILE_BYTES = 512 * 1024
+MAX_TREE_BYTES = 64 * 1024 * 1024
+MAX_LINE_CHARS = 2000
+
+
+class StepError(Exception):
+    """A step cannot do its work."""
+
+
+# ---- Safety: which files may be read, which text is hidden ----
+
+# Together the two lists equal DEFAULT_DENY in core/skills/delegate/delegate.sh
+# (a test compares them). Always refused:
+DENY_ALWAYS = """
+    .env* *.env *.env.*
+    *.pem *.pem.* *.key *.key.* *_key *.p8 *.p12 *.pfx *.pkcs12 *.ppk *.asc *.gpg
+    *.jks *.jceks *.keystore *.keytab *.kdbx *.ovpn
+    *.crt *.cer *.der *.p7b *.csr
+    id_rsa* id_dsa* id_ecdsa* id_ed25519*
+    .ssh .gnupg .aws .azure .gcloud .kube .docker .git
+    .netrc* _netrc .npmrc* .yarnrc.yml .pypirc .pgpass .my.cnf .git-credentials
+    .dockercfg .s3cfg .boto .terraformrc .mcp.json auth.json gh/hosts.yml
+    kubeconfig* *.kubeconfig *.tfstate* *.tfvars*
+    service-account*.json service_account*.json *adminsdk*
+    cognitive-core.conf*
+""".split()
+# Refused by name, except for a changed source or text file. Its content is
+# searched for passwords and keys instead: a script that handles secrets
+# usually has "secret" in its name and is worth a review.
+DENY_BY_NAME = """
+    *credential* *secret* *passwd* *password* *vault_pass* *vault-token*
+    *api_key* *api-key* *apikey* *token *token.* *tokens *tokens.* *token[-_]* *tokens[-_]*
+""".split()
+SOURCE_SUFFIXES = {
+    ".sh", ".bash", ".zsh", ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".kt",
+    ".go", ".rs", ".rb", ".php", ".pl", ".pm", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".swift",
+    ".scala", ".sql", ".vue", ".html", ".css", ".scss", ".md", ".rst", ".adoc",
+}
+
+# The first line of a key alone is an example or a pattern; a key also has its data
+PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]{0,400}?[A-Za-z0-9+/=]{32}"
+                         r"|PuTTY-User-Key-File-\d[\s\S]{0,400}?[A-Za-z0-9+/=]{32}")
+SECRET_WORD = r"(?:passw(?:or)?d|passwd|secret|token|api[_-]?key|credential)"
+SECRETS = [
+    re.compile(r"://[^\s/:@'\"<>$(){}\[\]]+:([^\s/@'\"<>$(){}\[\]]{3,})@"),
+    re.compile(r"((?:gh[opusr]_|github_pat_|glpat-|npm_)[A-Za-z0-9_-]{20,})"),
+    re.compile(r"\b(sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,})"),
+    re.compile(r"\b((?:AKIA|ASIA)[0-9A-Z]{16})\b"),
+    re.compile(r"\b(AIza[A-Za-z0-9_-]{35})"),
+    re.compile(r"\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+)"),
+    re.compile(r"(?i)" + SECRET_WORD + r"[\w-]*[\"']?\s*[:=]+\s*[\"']([^\"'\s$<>{}]{8,})[\"']"),
+    # Without quotes only a value with a digit counts, a name like get_token does not
+    re.compile(r"(?i)" + SECRET_WORD + r"[\w-]*\s*[:=]\s*(?=[^\s]*\d)([^\s\"'$<>{}()\[\],;]{8,})\s*$"),
+]
+EXAMPLES = {"secret", "password", "passwd", "pass", "token", "changeme", "example", "your-token", "your_token"}
+HIDDEN = "[HIDDEN: possible password or key]"
+
+
+def denied_by(path: str, globs: Iterable[str]) -> Optional[str]:
+    """The first glob that matches the path, one of its folders, or everything below."""
+    parts = path.lower().split("/")
+    for entry in globs:
+        glob = entry.lower()
+        while glob.startswith(("./", "/", "**/")):
+            glob = glob.split("/", 1)[1]
+        glob = re.sub(r"(/\*\*)?/?$", "", glob)
+        width = glob.count("/") + 1
+        for start in range(len(parts) - width + 1):
+            if fnmatch.fnmatchcase("/".join(parts[start:start + width]), glob):
+                return entry
+        if "/" in glob and "**" in glob and fnmatch.fnmatchcase("/" + "/".join(parts), "*/" + glob.replace("**/", "*")):
+            return entry
+    return None
+
+
+def conf_value(repo: Path, key: str) -> Optional[str]:
+    """A setting of the project. The conf file is read as text, never executed.
+
+    The value must be one quoted string. "$1" may stand in it, other variables may not.
+    """
+    for name in ("cognitive-core.conf", ".claude/cognitive-core.conf"):
+        conf = repo / name
+        if not conf.is_file():
+            continue
+        text = conf.read_text(encoding="utf-8", errors="replace")
+        line = rf"^[ \t]*(?:export[ \t]+)?{key}"
+        found = re.findall(line + r"\+?=.*$", text, re.M)
+        if not found:
+            return None
+        value = re.findall(line + r"""=(?:"((?:[^"$`\\]|\\?\$1(?!\d))*)"|'([^']*)')[ \t]*(?:\#.*)?$""", text, re.M)
+        if len(found) != 1 or len(value) != 1:
+            raise StepError(f"{key} in {name} cannot be read safely: use one plain quoted string")
+        return (value[0][0].replace("\\$1", "$1") or value[0][1]).strip()
+    return None
+
+
+def project_deny(repo: Path) -> List[str]:
+    globs = (conf_value(repo, "CC_DELEGATE_DENY") or "").split()
+    for glob in globs:
+        if re.search(r"[{}!,;~$\\'\"]|\.\.", glob):
+            raise StepError(f"CC_DELEGATE_DENY: '{glob}' is not supported")
+    return globs
+
+
+def hide_secrets(text: str) -> Tuple[str, List[int]]:
+    """Replace possible passwords and keys. Returns the text and the changed lines."""
+    lines, hidden = text.split("\n"), []
+
+    def replace(match: "re.Match[str]") -> str:
+        value = match.group(1)
+        if value.lower() in EXAMPLES or len(set(re.sub(r"^[a-z_]+[-_]", "", value))) < 5:  # AAAA..., xxxx
+            return match.group(0)
+        start, end = match.start(1) - match.start(0), match.end(1) - match.start(0)
+        return match.group(0)[:start] + HIDDEN + match.group(0)[end:]
+
+    for number, line in enumerate(lines, 1):
+        new = line
+        for pattern in SECRETS:
+            new = pattern.sub(replace, new)
+        if new != line:
+            lines[number - 1] = new
+            hidden.append(number)
+    return "\n".join(lines), hidden
+
+
+def visible(line: str) -> str:
+    """Show control and direction characters, so that text cannot hide from the reader."""
+    if len(line) > MAX_LINE_CHARS:
+        line = line[:MAX_LINE_CHARS] + f" [cut, {len(line)} characters]"
+    return "".join(c if c == "\t" or unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Zl", "Zp")
+                   else f"<U+{ord(c):04X}>" for c in line)
+
+
+# ---- git ----
+
+def git(repo: Path, *args: str, stdin: Optional[bytes] = None) -> bytes:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(LC_ALL="C", GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1")
+    command = ["git", "--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false", "-C", str(repo), *args]
+    done = subprocess.run(command, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, check=False)
+    if done.returncode != 0:
+        raise StepError(f"git {args[0]} failed: {done.stderr.decode('utf-8', 'replace').strip()}")
+    return done.stdout
+
+
+def git_diff(repo: Path, base: str, head: str, *args: str) -> bytes:
+    return git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--diff-algorithm=myers",
+               "--no-indent-heuristic", "--ignore-submodules=none", "--no-relative", "-O/dev/null",
+               "--inter-hunk-context=0", "-M50%", "-l1000", *args, base, head, "--")
+
+
+def decode_path(raw: bytes) -> str:
+    return raw.decode("utf-8", "surrogateescape")
+
+
+class Entry(NamedTuple):
+    path: str
+    mode: str
+    blob: str
+    size: int
+
+
+def read_tree(repo: Path, commit: str) -> Dict[str, Entry]:
+    entries = {}
+    for item in git(repo, "ls-tree", "-r", "-z", "-l", "--full-tree", commit).split(b"\0"):
+        if item:
+            meta, raw = item.split(b"\t", 1)
+            mode, _, blob, size = meta.decode().split()
+            path = decode_path(raw)
+            entries[path] = Entry(path, mode, blob, int(size) if size != "-" else 0)
+    return entries
+
+
+def read_blobs(repo: Path, blobs: Iterable[str]) -> Dict[str, Optional[str]]:
+    """Text of each blob, None for a binary one."""
+    wanted = sorted(set(blobs))
+    if not wanted:
+        return {}
+    out = git(repo, "cat-file", "--batch", stdin="".join(b + "\n" for b in wanted).encode())
+    texts: Dict[str, Optional[str]] = {}
+    at = 0
+    for blob in wanted:
+        end = out.index(b"\n", at)
+        header = out[at:end].split()
+        if len(header) != 3:
+            raise StepError(f"git object is missing: {blob}")
+        size = int(header[2])
+        raw = out[end + 1:end + 1 + size]
+        texts[blob] = None if b"\0" in raw[:8000] else raw.decode("utf-8", "replace").replace("\r\n", "\n")
+        at = end + 1 + size + 1
+    return texts
+
+
+# ---- Files: what a path is, and which lines belong together ----
+
+def kind_of(path: str, text: str = "") -> str:
+    suffix = Path(path).suffix.lower()
+    first = text.split("\n", 1)[0]
+    if suffix in (".sh", ".bash", ".zsh") or re.match(r"#!.*\b(ba|z|k|da)?sh\b", first):
+        return "shell"
+    if suffix == ".py" or re.match(r"#!.*\bpython", first):
+        return "python"
+    if suffix in (".md", ".rst", ".adoc", ".txt"):
+        return "document"
+    if suffix in (".json", ".yml", ".yaml", ".toml", ".ini", ".conf", ".xml", ".cfg", ".properties", ".tmpl"):
+        return "config"
+    return "code" if suffix in SOURCE_SUFFIXES else "other"
+
+
+def is_test(path: str) -> bool:
+    return bool(re.search(r"(^|/)(tests?|specs?|__tests__)/|(^|[/._-])(test|spec)[._-]|[._-](test|spec)\.[a-z]+$",
+                          path.lower()))
+
+
+def rank(path: str) -> Tuple[int, bool, str]:
+    """Order for people: code and config, then tests, then documents; hidden folders last."""
+    group = 2 if kind_of(path) == "document" else 1 if is_test(path) else 0
+    return group, path.startswith("."), path
+
+
+DEFINITIONS = {
+    "shell": [re.compile(r"^\s*(?:function\s+)?([A-Za-z_][\w:-]*)\s*\(\)"),
+              re.compile(r"^\s*function\s+([A-Za-z_][\w:-]*)")],
+    "python": [re.compile(r"^\s*(?:async\s+)?(?:def|class)\s+(\w+)")],
+    "code": [re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\*?\s+(\w+)"),
+             re.compile(r"^\s*(?:pub\s+)?(?:func|fn|sub|def)\s+(?:\([^)]*\)\s*)?(\w+)"),
+             re.compile(r"^\s*(?:[a-z]+\s+)*(?:class|interface|enum|struct|trait|record|type)\s+([A-Z]\w*)"),
+             re.compile(r"^\s*(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*(?::[^=]+)?=>"),
+             re.compile(r"^\s+(?:(?:public|private|protected|static|final|abstract|override|async|synchronized)\s+)+"
+                        r"[\w<>\[\],.? ]*?(\w+)\s*\(")],
+}
+CONSTANTS = re.compile(r"^\s*(?:export\s+|readonly\s+|local\s+|const\s+|declare\s+(?:-\w+\s+)*)*([A-Z][A-Z0-9_]{3,})\s*[:+?]?=")
+WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def defined_on(line: str, kind: str) -> Optional[str]:
+    for pattern in DEFINITIONS.get(kind, []):
+        match = pattern.match(line)
+        if match:
+            return match.group(1)
+    return None
+
+
+def definitions(text: str, kind: str, constants: bool = True) -> Dict[str, int]:
+    found: Dict[str, int] = {}
+    for number, line in enumerate(text.split("\n"), 1):
+        name = defined_on(line, kind)
+        if name is None and constants and kind != "document":
+            match = CONSTANTS.match(line)
+            name = match.group(1) if match else None
+        if name:
+            found.setdefault(name, number)
+    return found
+
+
+def indent(line: str) -> int:
+    return len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
+
+
+def block_from(lines: List[str], start: int) -> int:
+    """Last line of the block that begins on line `start` (both counted from 1)."""
+    level = indent(lines[start - 1])
+    if re.search(r"\}\s*;?\s*$", lines[start - 1]):
+        return start
+    for number in range(start + 1, len(lines) + 1):
+        line = lines[number - 1]
+        if line.strip() and indent(line) <= level and not re.match(r"\s*[{)]", line):
+            return number if re.match(r"\s*(\}|end\b)", line) else number - 1
+    return len(lines)
+
+
+def with_comment(lines: List[str], start: int) -> int:
+    while start > 1 and re.match(r"\s*(#|//|/?\*|@)", lines[start - 2]):
+        start -= 1
+    return start
+
+
+def surrounding(lines: List[str], span: Span, kind: str, limits: Json) -> Span:
+    """The function around the lines, or some lines before and after."""
+    first, last = span
+    near = (max(1, first - limits["context_lines"]), min(len(lines), last + limits["context_lines"]))
+    for start in range(min(first, len(lines)), 0, -1):
+        if defined_on(lines[start - 1], kind):
+            end = block_from(lines, start)
+            start = with_comment(lines, start)
+            if end >= last and end - start < limits["block_lines"]:
+                return min(near[0], start), max(near[1], end)
+            if end >= last:
+                break
+    return near
+
+
+def merge(spans: Iterable[Span]) -> List[Span]:
+    result: List[Span] = []
+    for first, last in sorted(spans):
+        if result and first <= result[-1][1] + 3:
+            result[-1] = (result[-1][0], max(result[-1][1], last))
+        else:
+            result.append((first, last))
+    return result
+
+
+# ---- The run folder ----
+
+class Run:
+    """Reads and writes the files of one run."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.settings = self.read("run") if (folder / "run.json").exists() else {}
+
+    @property
+    def repo(self) -> Path:
+        return Path(self.settings["repo"])
+
+    @property
+    def limits(self) -> Json:
+        return self.settings["limits"]
+
+    def read(self, name: str) -> Json:
+        path = self.folder / f"{name}.json"
+        if not path.exists():
+            raise StepError(f"{name}.json is missing: run the step before")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def write(self, name: str, step: str, gaps: List[str], **fields: Any) -> Json:
+        data: Json = {"step": step, "format": 1, "status": "PARTIAL" if gaps else "OK"}
+        if gaps:
+            data["reason"] = "; ".join(gaps)
+        data.update(fields)
+        self.save(name, data)
+        return data
+
+    def save(self, name: str, data: Json) -> None:
+        (self.folder / f"{name}.json").write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+
+
+def start(repo: Path, base: str, head: str, profile: Path, out: Path) -> Run:
+    root = Path(decode_path(git(repo, "rev-parse", "--show-toplevel")).rstrip("\n")).resolve()
+    out = out.resolve()
+    if out == root or root in out.parents:
+        raise StepError("the run folder must be outside the project")
+    head_id = git(root, "rev-parse", "--verify", "--end-of-options", head + "^{commit}").decode().strip()
+    base_id = git(root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}").decode().strip()
+    base_id = git(root, "merge-base", base_id, head_id).decode().split()[0]
+    settings = json.loads(profile.read_text(encoding="utf-8"))
+    out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    run = Run(out)
+    run.settings = {"step": "RUN", "format": 1, "status": "OK", "repo": str(root), "base": base_id,
+                    "head": head_id, **settings, "deny": project_deny(root)}
+    run.save("run", run.settings)
+    return run

@@ -1,6 +1,6 @@
 # cc- agents: abstract steps, first used by cc-reviewer
 
-Status: the steps SCOPE, RULES, GATHER, RELATE and SPLIT are built and tested without AI, the rest is planned. Tracked in #460. The current agents stay unchanged, so old and new can be compared.
+Status: the steps SCOPE, RULES, GATHER, RELATE, MEASURE and SPLIT are built and tested without AI, the rest is planned. Tracked in #460. The current agents stay unchanged, so old and new can be compared.
 Builds on the ability types of #195.
 
 ## 1. The idea
@@ -61,7 +61,7 @@ Type as in #195: **D** = script only, **S** = AI only, **D/S** = the AI gives th
 1. It reads only its input, and it writes only its output.
 2. Every output is a file in one folder per run, so each step can be repeated and tested alone.
 3. A step that cannot do its work says so (`NOT RUN` and the reason). It never stays silent.
-4. A script step gives the same output for the same input.
+4. A script step gives the same output for the same input. MEASURE is the exception, because it runs tests.
 
 ## 4. How the steps run
 
@@ -250,7 +250,7 @@ Token counts are recorded beside the cost. If only the cost limit is missed, the
 
 **Result:** all 22 needed lines are in the packages, for the 8 planted faults and the 2 important other findings of the baseline. Each case fits into one package of 24 to 30 KB, and a second run gives the same bytes. This shows that the AI can see the faults, not that it will find them.
 
-**Order of the build**, with a stop after each part: 1 collect (done), 2 MEASURE, 3 VERIFY and REPORT with handwritten answers, 4 one JUDGE round and the comparison, 5 PROBE and file requests if part 4 shows the need, 6 stage 2, then `codex`.
+**Order of the build**, with a stop after each part: 1 collect (done), 2 MEASURE (done, without a layer check), 3 VERIFY and REPORT with handwritten answers, 4 one JUDGE round and the comparison, 5 PROBE and file requests if part 4 shows the need, 6 stage 2, then `codex`.
 
 **Stage 2 stays independent:** cases 4 and 5 are made harder by someone who does not build the scripts, and stay unknown until the scripts are frozen.
 
