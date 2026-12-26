@@ -6,9 +6,10 @@ Test set for #460: `code-standards-reviewer` against `cc-reviewer`. Six real cha
 |---|---|
 | `prepare.sh <case> <new directory>` | builds a repository with the state before (`main`) and after the change (`change`) |
 | `cases/<case>/` | source commit, title and planted faults |
-| `verify-cases.sh` | shows that every planted fault is real and that the existing tests miss it |
+| `verify-cases.sh` | shows that every planted fault is real, and what the closest existing tests report |
 | `run-baseline.sh` | runs one review and records the result. **Costs tokens** |
 | `test-run-baseline.sh` | tests that script with a stand-in client, without AI |
+| `check-packages.sh` | checks without AI that the packages of `cc-reviewer` contain every line in `needed-stage-1.tsv` |
 | `EXPECTED.md` | the expected findings, written before the first review |
 
 The agent under test works only in the directory made by `prepare.sh`. That directory has two commits, no remote and none of the expected findings. A review that reads this folder or the original pull request does not count.
@@ -32,7 +33,7 @@ Each case gets one review per agent, with the same request:
 | Status | Meaning |
 |---|---|
 | `valid` | the review is scored |
-| `invalid` | the run left its copy, or a lint or test command was refused. Not scored |
+| `invalid` | the run left its copy, or a lint or test command was refused and never ran in another call. Not scored |
 | `no_result` | error, limit reached or no report. Not scored, never "no findings" |
 
 A repeat needs a new approval, and both runs are reported.
@@ -40,3 +41,7 @@ A repeat needs a new approval, and both runs are reported.
 **Measures:** the four token counts (input, output, cache read, cache creation) summed over all models including helper agents, the cost, and the wall-clock time of the run. Both agents are measured with the same model, client version and measures.
 
 **Published:** only the numbers and the review text. The raw recording holds local paths and session ids and stays outside the repository.
+
+**Changed after the first run:** at first, any refused lint or test command made a run `invalid`. In case-1 the safety hook refused one block with example credentials, and the agent then ran lint and tests without them. The rule now looks at whether the check ran at all. It is the same for both agents.
+
+**Corrected after the third run:** in case-3 the agent wrote a log file into the folder around its copy. The script took that for the copy of another case and reported `invalid`. Only other folders count now.

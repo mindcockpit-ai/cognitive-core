@@ -13,7 +13,7 @@ cognitive-core is a portable framework that installs hooks, agents, skills, CI/C
 | Language packs | 11 | `language-packs/` |
 | Database packs | 3 | `database-packs/` |
 | Adapters | 4 (claude, aider, intellij, vscode) | `adapters/` |
-| Test suites | 39 suites, 3000+ assertions | `tests/suites/` |
+| Test suites | 40 suites, 3000+ assertions | `tests/suites/` |
 
 ## High-Level Structure
 

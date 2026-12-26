@@ -1,6 +1,6 @@
 # cc- agents: input and output of each step
 
-Status: draft, nothing is built. Tracked in #460. Belongs to [cc-reviewer-concept.md](cc-reviewer-concept.md).
+Status: SCOPE, RULES, GATHER, RELATE and SPLIT are built (`core/cc-steps/cc_steps.py`), the other steps are a draft. Tracked in #460. Belongs to [cc-reviewer-concept.md](cc-reviewer-concept.md).
 
 ## 1. Who prepares input for whom
 
@@ -59,8 +59,11 @@ From the profile and the context. No AI output can change it.
  "base": "commit before", "head": "commit after",
  "questions": [{"id": "Q1", "text": "Can it fail, and is the failure handled?"},
                {"id": "Q2", "text": "Which numbered rule is broken?"}],
- "limits": {"package_bytes": 180000, "probe_rounds": 3, "probe_seconds": 60}}
+ "limits": {"package_bytes": 40000, "links_per_rule": 10, "links_bytes": 15000},
+ "deny": []}
 ```
+
+The questions are asked in the order given. `deny` holds the project's own additions to the deny list.
 
 ### 1 SCOPE (script)
 
@@ -73,7 +76,11 @@ From the profile and the context. No AI output can change it.
               "change": "modified", "lines": [[3, 3]]}]}
 ```
 
-No targets: the run ends with "nothing to review".
+- `change` is `added`, `modified`, `deleted` or `renamed` (then with `old_path`).
+- `hunks` holds each changed place as old line, old count, new line, new count.
+- An identical change in a copy of the file gets `same_as` with the first target and is shown once.
+- Uncommitted changes are not reviewed; the status is then `PARTIAL`.
+- No targets: the run ends with "nothing to review".
 
 ### 2 RULES (script)
 
@@ -87,10 +94,12 @@ No targets: the run ends with "nothing to review".
  "other_text": ""}
 ```
 
+A rule is a list item below a heading with a word like "rules", "standards" or "conventions", and every list item of a file that `CLAUDE.md` imports. An imported file with `paths` counts only when a changed file matches.
+
 ### 3 GATHER (script)
 
 - **Input:** `scope.json`, the repository, the deny list
-- **Output:** changed code and the code around it, with line numbers. Refused files are named, never copied.
+- **Output:** changed code and the function around it, with line numbers. Refused files are named, never copied.
 
 ```json
 {"step": "GATHER", "format": 1, "status": "OK",
@@ -98,26 +107,53 @@ No targets: the run ends with "nothing to review".
                "from": 1, "to": 4,
                "text": "#!/bin/bash\n# limits\nMAX_SECS=60\nexport MAX_SECS\n"},
               {"id": "M2", "target": "T1", "path": "settings.sh", "side": "old",
-               "from": 3, "to": 3, "text": "MAX_TIME=60\n"}],
- "withheld": [{"path": ".env", "reason": "deny list"}]}
+               "from": 3, "to": 3, "at": 3, "text": "MAX_TIME=60\n"}],
+ "withheld": [{"target": "T2", "path": ".env", "reason": "deny list (.env*)"}],
+ "hidden": []}
 ```
+
+`at` is the new line before which removed lines stood.
+
+**What is kept away from the AI:**
+
+| File | Rule |
+|---|---|
+| `.env`, key files and the like, and the project's own deny list | never copied, changed or not |
+| name contains "secret", "password", "token" and the like | not copied, except a changed source or text file: its content decides |
+| contains a private key | never copied |
+| any other text | possible passwords and keys are replaced by `[HIDDEN: possible password or key]`, and `hidden` lists the lines |
+
+The exception exists because a script that handles secrets usually has "secret" in its name. The search by content knows common forms only. An unusual password can be missed.
 
 ### 4 RELATE (script)
 
 - **Input:** `scope.json`, `material.json`, the repository, the deny list
-- **Output:** places that use a changed or removed name, matching tests and documents
+- **Output:** places in the project that belong to the change
 
 ```json
 {"step": "RELATE", "format": 1, "status": "OK",
- "links": [{"id": "L1", "target": "T1", "kind": "uses", "name": "MAX_TIME",
+ "links": [{"id": "L1", "target": "T1", "kind": "still_used", "name": "MAX_TIME",
             "path": "backup.sh", "line": 12, "text": "timeout \"$MAX_TIME\" tar cf \"$OUT\" data\n"}],
- "withheld": []}
+ "cut": [], "not_found": ["no test found that names settings.sh"], "withheld": []}
 ```
+
+| `kind` | What it finds |
+|---|---|
+| `undefined` | a function called in the change without a definition in the project (shell only) |
+| `still_used` | a removed or renamed name or file that is still used |
+| `not_listed` | a list that names three or more neighbours of a new file, but not the new file |
+| `same_file` | unchanged lines of the same file with a path or constant from the change |
+| `definition` | functions that the changed code calls |
+| `caller` | other places that use a changed function |
+| `test`, `document` | tests and documents that name the changed file |
+
+Limits: 10 places per kind and 15 KB together. `cut` counts what was left out. Lines that are the same in several copies appear once, with `also_in`.
 
 ### 5 MEASURE (script)
 
 - **Input:** `scope.json`, the commands from the context
-- **Output:** one result per tool. A missing tool is `NOT_RUN`, never "clean".
+- **Output:** one result per tool. A missing tool is `NOT_RUN`, never "clean". This includes a lint command that falls back to a weaker check.
+- **Tests:** only the matching ones (changed, or naming a changed file or its folder), at most 6 and 4 at a time. The others are listed as `NOT_RUN`. A failed test is repeated on the main branch and marked `new` or `also on main`.
 
 ```json
 {"step": "MEASURE", "format": 1, "status": "PARTIAL", "reason": "tests not run",
@@ -138,7 +174,7 @@ No targets: the run ends with "nothing to review".
  "text": "the questions, rules, code, links and tool results as text"}
 ```
 
-A target that does not fit even alone: `PARTIAL`, and the report names what was left out.
+The package is split only when it is larger than the limit. A target that does not fit even alone: `PARTIAL`, and the report names what was left out.
 
 ### 7 JUDGE (AI)
 
@@ -158,6 +194,8 @@ A target that does not fit even alone: `PARTIAL`, and the report names what was 
     "command": "bash backup.sh --dry-run", "expect": {"exit": 1, "output_contains": "MAX_TIME"}}]}
 ```
 
+- The open question ("which problems do you see?") comes first, then the checklist.
+- `line` may be `null` when something is missing and has no line.
 - `result` is `findings`, `nothing_found` or `cannot_tell` (with a `reason`). A missing question makes the answer invalid.
 - `severity` is `error`, `warning`, `info` or `positive`.
 - `rule` is a rule ID, or `null` when no written rule applies.
@@ -183,23 +221,23 @@ A target that does not fit even alone: `PARTIAL`, and the report names what was 
 ### 9 VERIFY (script)
 
 - **Input:** the last answer of each package, all outputs of the steps before
-- **Output:** every finding, either accepted with a label or rejected with a reason
+- **Output:** every finding: accepted, or unconfirmed with a reason. None is dropped silently.
 
 ```json
 {"step": "VERIFY", "format": 1, "status": "OK",
  "accepted": [{"finding": "F1", "package": "P1", "label": "tested", "rule_label": "no written rule"}],
- "rejected": []}
+ "unconfirmed": []}
 ```
 
 | Check | If not |
 |---|---|
-| The file and line exist | rejected |
-| The line is part of the material or a link | rejected |
-| The rule ID exists | rejected |
-| The evidence IDs exist | rejected |
-| A test ran and came out as expected | label `unverified` when no test ran |
-| The test did not contradict the claim | rejected, reason `refuted by test` |
-| No other finding has the same file, line and question | merged with it |
+| The file exists, and the line too if one is given | unconfirmed |
+| The line is part of the material, a link or a requested file | unconfirmed |
+| The rule ID exists | accepted without the rule |
+| The evidence IDs exist | unconfirmed |
+| A test ran and came out as expected | label `unverified`, also when it came out differently: the test may have been wrong |
+
+Two findings on the same line stay two findings. Only the same problem in copies of a file is merged.
 
 `tested` means that the command gave the expected output. It does not prove that the AI drew the right conclusion from it.
 
@@ -211,7 +249,7 @@ A target that does not fit even alone: `PARTIAL`, and the report names what was 
 ```json
 {"step": "REPORT", "format": 1, "status": "OK",
  "verdict": "changes_needed",
- "counts": {"error": 1, "warning": 0, "info": 0, "positive": 0, "rejected": 0},
+ "counts": {"error": 1, "warning": 0, "info": 0, "positive": 0, "unconfirmed": 0},
  "not_checked": ["tests: no test found for settings.sh and backup.sh"],
  "judged_by": {"client": "claude", "model": "as configured"}}
 ```
@@ -232,7 +270,7 @@ A target that does not fit even alone: `PARTIAL`, and the report names what was 
 | `ok_with_remarks` | only warnings or infos |
 | `ok` | nothing found, and every question answered |
 
-`no_result` is checked first. A failed review never looks like a clean one.
+`no_result` is checked first. A failed review never looks like a clean one. Unconfirmed findings stand in their own part of the report, with the reason.
 
 ### 11 ACT (human decides, script does it, not in version 1)
 

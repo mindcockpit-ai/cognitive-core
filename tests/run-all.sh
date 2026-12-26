@@ -55,6 +55,7 @@ suite_pretty_name() {
         35-runner-selection.sh) echo "Runner Selection" ;;
         36-zsh-sourcing.sh) echo "zsh Sourcing" ;;
         39-delegate.sh) echo "Delegate Skill" ;;
+        40-cc-steps.sh) echo "Script Steps of cc- Agents" ;;
         *) echo "$1" ;;
     esac
 }

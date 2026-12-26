@@ -1,0 +1,267 @@
+#!/bin/bash
+# Test suite 40 - script steps of the cc- agents (#460)
+#   - every step writes the documented format, also when it fails
+#   - files on the deny list, passwords and keys never reach the run folder
+#   - each rule of RELATE on an invented project
+#   - size limits leave a visible gap; the same input gives the same bytes
+# No AI is called and the reviewed project's code never runs.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/../lib/test-helpers.sh"
+suite_start "40 - Script Steps of cc- Agents"
+
+STEPS="${ROOT_DIR}/core/cc-steps/cc_steps.py"
+PROFILE="${ROOT_DIR}/core/cc-steps/profiles/cc-reviewer.json"
+T="$(create_test_dir)"
+T="$(cd "$T" && pwd -P)"
+trap 'rm -rf "$T"' EXIT
+export HOME="$T"
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+
+new_repo() { git init -q "$1"; git -C "$1" symbolic-ref HEAD refs/heads/main; }
+save() {
+    git -C "$1" add -A -f
+    git -C "$1" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false \
+        -c core.hooksPath=/dev/null commit -q -m "$2"
+}
+# collect <repo> <run folder> [profile]: sets RC and OUT
+collect() {
+    RC=0
+    OUT=$(python3 -I "$STEPS" collect --repo "$1" --base main --profile "${3:-$PROFILE}" --out "$2" 2>&1) || RC=$?
+}
+# q <run folder> <file> <python expression over d>
+q() {
+    python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$1/$2.json" "$3" 2>&1
+}
+links() { q "$1" related "sorted((x['name'], x['path'], x['line']) for x in d['links'] if x['kind'] == '$2')"; }
+
+# Built from parts, so that no scanner takes this file for a leak
+KEY_HEAD="-----BEGIN RSA PRIVATE"" KEY-----"
+KEY_DATA="MIIEowIBAAKCAQEAx7Zk3vN1q8Lw2sYtPzRbVdXc"
+TOKEN="ghp_""a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6"
+PASSWORD="Tr0ub4dor""-9871"
+
+# ---- The invented project ----
+P="$T/shop"
+new_repo "$P"
+mkdir -p "$P/lib" "$P/jobs" "$P/tests" "$P/docs" "$P/src" "$P/rules" "$P/keys"
+cat > "$P/CLAUDE.md" << 'EOF'
+# Shop
+Some words about the shop.
+## Coding rules
+- Quote every variable,
+  also in tests
+1. Exit with a code above 0 on errors
+## Folders
+- lib holds helpers
+@import rules/python.md
+@import rules/sql.md
+@import rules/missing.md
+EOF
+printf -- '---\npaths: ["**/*.py"]\n---\n- Use type hints\n' > "$P/rules/python.md"
+printf -- '---\npaths: ["**/*.sql"]\n---\n- No select star\n' > "$P/rules/sql.md"
+cat > "$P/lib/common.sh" << 'EOF'
+MAX_TIME=60
+# Stops the program
+stop_with() {
+    echo "$1" >&2
+    exit 1
+}
+old_helper() {
+    echo old
+}
+price_of() {
+    local item="$1"
+    echo "${item}"
+}
+EOF
+printf '#!/bin/bash\nsource lib/common.sh\ntimeout "$MAX_TIME" tar cf out.tar data\nold_helper\nprice_of book\n' > "$P/jobs/backup.sh"
+printf '#!/bin/bash\nmkdir -p "out/reports-dir"\n\n\n\n\n\n\n\n\n\n\n\n\necho start\n' > "$P/jobs/report.sh"
+for n in alpha bravo gamma; do echo "echo $n" > "$P/jobs/job-$n.sh"; done
+printf 'JOBS="job-alpha job-bravo job-gamma"\nfor j in $JOBS; do bash "jobs/$j.sh"; done\n' > "$P/run-jobs.sh"
+printf '# Writes one line\nlog_line() {\n    echo "$1"\n}\n' > "$P/lib/log.sh"
+printf '# Test of common.sh\nbash lib/common.sh\n' > "$P/tests/test-common.sh"
+printf 'See lib/common.sh for helpers.\n' > "$P/docs/guide.md"
+printf 'def total(items):\n    return sum(items)\n\n\ndef tax(value):\n    return value * 2\n' > "$P/src/calc.py"
+printf 'from calc import total\nprint(total([1]))\n' > "$P/src/shop.py"
+echo "gone" > "$P/lib/legacy.sh"
+echo "bash lib/legacy.sh" > "$P/jobs/uses-legacy.sh"
+printf 'MAX_TIME password list\n' > "$P/keys/passwords.txt"
+echo "A=1" > "$P/.env"
+printf 'CC_DELEGATE_DENY="private/ *.dump"\ntouch "%s"\n' "$T/conf-was-run" > "$P/cognitive-core.conf"
+mkdir -p "$P/private"
+echo 'MAX_TIME is used here too' > "$P/private/notes.md"
+save "$P" "before"
+
+git -C "$P" checkout -q -b change
+sed -i.bak -e 's/^MAX_TIME=60/MAX_SECS=60/' -e '/^old_helper/,/^}/d' -e 's/echo "${item}"/echo "${item}" EUR/' "$P/lib/common.sh"
+rm "$P/lib/common.sh.bak"
+{ echo 'price_of pen || stop_with "no price"'; echo 'send_mail_to boss'; echo 'cp a "tmp/reports-dir"'; echo 'log_line done'; } >> "$P/jobs/report.sh"
+echo "echo delta" > "$P/jobs/job-delta.sh"
+cp "$P/jobs/job-delta.sh" "$P/docs/job-delta.sh"
+sed -i.bak 's/sum(items)/sum(items) + 1/' "$P/src/calc.py"
+rm "$P/src/calc.py.bak" "$P/lib/legacy.sh"
+echo "A=$PASSWORD" > "$P/.env"
+printf 'API_TOKEN="%s"\ncurl https://ann:%s@example.com/\nTOKEN="AAAAAAAAAAAA"\nDB_PASSWORD=%s\n' \
+    "$TOKEN" "$PASSWORD" "$PASSWORD" > "$P/lib/check-secret.sh"
+printf 'grep -q "%s" file\n' "$KEY_HEAD" > "$P/lib/find-keys.sh"
+printf '%s\n%s\n' "$KEY_HEAD" "$KEY_DATA" > "$P/lib/embedded.sh"
+echo "password=$PASSWORD" > "$P/keys/passwords.txt"
+echo "$PASSWORD" > "$P/private/new.md"
+printf 'a\0b' > "$P/docs/logo.bin"
+printf 'x = 1  # \342\200\256 hidden order\n' > "$P/src/odd name.py"
+ln -s /etc/passwd "$P/docs/link.md"
+save "$P" "change"
+
+collect "$P" "$T/run"
+R="$T/run"
+assert_eq "collect: exit 0" "0" "$RC"
+
+# ---- SCOPE ----
+assert_eq "scope: format" "SCOPE 1 OK" "$(q "$R" scope "d['step'], d['format'], d['status']" | tr -d "(',)")"
+assert_eq "scope: kind of change" "{'added': 9, 'deleted': 1, 'modified': 5}" \
+    "$(q "$R" scope "{c: [t['change'] for t in d['targets']].count(c) for c in ('added', 'deleted', 'modified')}")"
+assert_eq "scope: changed lines" "[[1, 1], [9, 9]]" \
+    "$(q "$R" scope "[t['lines'] for t in d['targets'] if t['path'] == 'lib/common.sh'][0]")"
+assert_eq "scope: an identical copy is marked once" "1" "$(q "$R" scope "sum('same_as' in t for t in d['targets'])")"
+
+# ---- RULES ----
+assert_eq "rules: items below a rule heading and from matching imports" \
+    "[('Quote every variable, also in tests', 4), ('Exit with a code above 0 on errors', 6), ('Use type hints', 4)]" \
+    "$(q "$R" rules "[(r['text'], r['source']['line']) for r in d['rules']]")"
+assert_contains "rules: other items stay as text" "$(q "$R" rules "d['other_text']")" "lib holds helpers"
+assert_contains "rules: a missing import is a gap" "$(q "$R" rules "d['status'] + d['reason']")" "PARTIALrules/missing.md is not in the project"
+
+# ---- GATHER: what never reaches the run folder ----
+everything="$(cat "$R"/*.json)"
+for secret in "$PASSWORD" "$TOKEN" "$KEY_DATA"; do
+    assert_not_contains "gather: secret ${secret:0:4}... is nowhere in the run folder" "$everything" "$secret"
+done
+assert_eq "gather: refused files are named" \
+    "['.env', 'docs/link.md', 'docs/logo.bin', 'keys/passwords.txt', 'lib/embedded.sh', 'private/new.md']" \
+    "$(q "$R" material "sorted(w['path'] for w in d['withheld'])")"
+assert_eq "gather: refused files make the step PARTIAL" "PARTIAL" "$(q "$R" material "d['status']")"
+assert_contains "gather: a script with 'secret' in its name is reviewed" \
+    "$(q "$R" material "[m['text'] for m in d['material'] if m['path'] == 'lib/check-secret.sh']")" "[HIDDEN: possible password or key]"
+assert_eq "gather: hidden lines are listed, an example value is not hidden" "[[1, 2, 4]]" \
+    "$(q "$R" material "[h['lines'] for h in d['hidden']]")"
+assert_contains "gather: the first line of a key alone is no key" \
+    "$(q "$R" material "[m['path'] for m in d['material']]")" "lib/find-keys.sh"
+assert_contains "gather: characters that change the reading direction are shown" "$everything" "<U+202E>"
+assert_eq "gather: the project's conf is read, never run" "not run" "$([ -e "$T/conf-was-run" ] && echo run || echo "not run")"
+assert_contains "gather: the whole function around a change" \
+    "$(q "$R" material "[m['text'] for m in d['material'] if m['path'] == 'lib/common.sh' and m['side'] == 'new']")" "price_of() {"
+
+# ---- RELATE: one check per rule ----
+assert_eq "relate: removed names still used, the deleted file too" \
+    "[('MAX_TIME', 'jobs/backup.sh', 3), ('lib/legacy.sh', 'jobs/uses-legacy.sh', 1), ('old_helper', 'jobs/backup.sh', 4)]" \
+    "$(links "$R" still_used)"
+assert_eq "relate: list with the neighbours but not the new file" "[('job-delta', 'run-jobs.sh', 1)]" "$(links "$R" not_listed)"
+assert_eq "relate: function without a definition" "[('send_mail_to', 'jobs/report.sh', 17)]" "$(links "$R" undefined)"
+assert_eq "relate: definitions of called functions" "[('log_line', 'lib/log.sh', 1)]" \
+    "$(links "$R" definition)"
+assert_eq "relate: same path elsewhere in the file" "[('reports-dir', 'jobs/report.sh', 2)]" "$(links "$R" same_file)"
+assert_eq "relate: callers of a changed function" \
+    "[('price_of', 'jobs/backup.sh', 5), ('price_of', 'jobs/report.sh', 16), ('total', 'src/shop.py', 1), ('total', 'src/shop.py', 2)]" \
+    "$(links "$R" caller)"
+assert_eq "relate: tests and documents that name the file" "[('lib/common.sh', 'tests/test-common.sh', 1)] [('lib/common.sh', 'docs/guide.md', 1)]" \
+    "$(links "$R" test) $(links "$R" document)"
+assert_contains "relate: a missing test is said" "$(q "$R" related "d['not_found']")" "no test found that names src/calc.py"
+
+# ---- SPLIT ----
+text="$(q "$R" package-P1 "d['text']")"
+assert_eq "split: one package with its real size" "True" "$(q "$R" package-P1 "d['bytes'] == len(d['text'].encode()) <= 40000")"
+assert_contains "split: all questions" "$(q "$R" package-P1 "[c for c in d['contains'] if c[0] == 'Q']")" \
+    "['Q9', 'Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8']"
+assert_contains "split: lint and tests that did not run are said" "$text" "MEASURE: lint and tests not run"
+assert_contains "split: withheld files are said" "$text" "keys/passwords.txt withheld"
+assert_contains "split: added lines are marked" "$text" "+1| MAX_SECS=60"
+assert_contains "split: removed lines are marked" "$text" "-1| MAX_TIME=60"
+assert_contains "split: a copy is named, not repeated" "$text" "Identical change in: jobs/job-delta.sh"
+assert_eq "split: a deleted file is shown" "1" "$(grep -c '^-1| gone' <<< "$text")"
+
+# ---- Same input, same bytes ----
+collect "$P" "$T/run2"
+assert_eq "collect: second run gives the same bytes" "" "$(diff -r "$R" "$T/run2" 2>&1 || true)"
+for step in scope rules gather relate split; do python3 -I "$STEPS" step "$step" "$T/run2"; done
+assert_eq "step: each step can be repeated alone" "" "$(diff -r "$R" "$T/run2" 2>&1 || true)"
+
+# ---- Size limits ----
+limited() {
+    python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); d["limits"].update(json.loads(sys.argv[2])); json.dump(d, open(sys.argv[3], "w"))' \
+        "$PROFILE" "$1" "$T/profile.json"
+}
+limited '{"package_bytes": 4500}'
+collect "$P" "$T/small" "$T/profile.json"
+assert_eq "limit: several packages, none too large" "True" \
+    "$(python3 -I -c 'import json,glob,sys; p=[json.load(open(f)) for f in glob.glob(sys.argv[1]+"/package-P*.json")]; print(len(p) > 1 and all(len(x["text"].encode()) <= 4500 for x in p))' "$T/small")"
+assert_eq "limit: every reviewed file is in exactly one package" "True" \
+    "$(python3 -I -c '
+import json, glob, sys
+load = lambda n: json.load(open(sys.argv[1] + "/" + n))
+sent = sorted(t for f in glob.glob(sys.argv[1] + "/package-P*.json") for t in json.load(open(f))["targets"])
+blocked = {w["target"] for w in load("material.json")["withheld"]}
+print(sent == sorted(t["id"] for t in load("scope.json")["targets"] if "same_as" not in t and t["id"] not in blocked))' "$T/small")"
+B="$T/big"
+new_repo "$B"
+echo a > "$B/a.sh"
+seq 1 20 > "$B/first.txt"
+echo "cat first.txt" > "$B/reader.sh"
+save "$B" before
+git -C "$B" checkout -q -b change
+python3 -I -c 'print("\n".join("echo line%d" % i for i in range(9000)))' > "$B/large.sh"
+echo "echo b" > "$B/a.sh"
+git -C "$B" mv first.txt second.txt
+save "$B" change
+collect "$B" "$T/run-big"
+assert_contains "limit: a file that is too large is said" "$OUT" "left out for size: large.sh"
+assert_eq "limit: and makes the package PARTIAL" "PARTIAL ['T1', 'T3']" "$(q "$T/run-big" package-P1 "d['status'] + ' ' + str(d['targets'])")"
+assert_eq "scope: a renamed file keeps its old name" "['first.txt']" \
+    "$(q "$T/run-big" scope "[t['old_path'] for t in d['targets'] if t['change'] == 'renamed']")"
+assert_eq "relate: the old file name is still used" "[('first.txt', 'reader.sh', 1)]" "$(links "$T/run-big" still_used)"
+assert_contains "rules: no CLAUDE.md is a gap" "$(q "$T/run-big" rules "d['reason']")" "no CLAUDE.md"
+limited '{"links_per_rule": 1}'
+collect "$P" "$T/few" "$T/profile.json"
+assert_contains "limit: links left out are counted" "$OUT" "2 more of kind still_used left out"
+
+# ---- Failures ----
+collect "$P" "$P/run"
+assert_eq "failure: run folder inside the project" "1|cc_steps: the run folder must be outside the project" "${RC}|${OUT}"
+collect "$P" "$T/run"
+assert_eq "failure: an existing run folder is never overwritten" "1" "$RC"
+RC=0
+OUT=$(python3 -I "$STEPS" collect --repo "$P" --base no-such-branch --profile "$PROFILE" --out "$T/no-base" 2>&1) || RC=$?
+assert_eq "failure: unknown base" "1" "$RC"
+rm "$T/run2/scope.json"
+RC=0
+OUT=$(python3 -I "$STEPS" step gather "$T/run2" 2>&1) || RC=$?
+assert_eq "failure: a missing input is FAILED with a reason" "1|FAILED|scope.json is missing: run the step before" \
+    "${RC}|$(q "$T/run2" material "d['status'] + '|' + d['reason']")"
+git -C "$P" checkout -q main
+collect "$P" "$T/none"
+assert_eq "no change: nothing to review" "0|nothing to review" "${RC}|${OUT}"
+git -C "$P" checkout -q change
+echo "# new" >> "$P/run-jobs.sh"
+collect "$P" "$T/dirty"
+assert_contains "uncommitted changes are said" "$OUT" "SCOPE: PARTIAL, uncommitted changes"
+# shellcheck disable=SC2016  # the text goes into the conf as it is
+printf 'CC_DELEGATE_DENY="$(cat list)"\n' > "$P/cognitive-core.conf"
+collect "$P" "$T/conf"
+assert_eq "failure: a deny list that cannot be read stops the run" "1" "$RC"
+assert_contains "failure: and says why" "$OUT" "CC_DELEGATE_DENY in cognitive-core.conf cannot be read safely"
+
+# ---- One deny list for delegate and the steps ----
+assert_eq "deny list: same entries as delegate.sh" "same" "$(python3 -I - "$STEPS" "${ROOT_DIR}/core/skills/delegate/delegate.sh" << 'EOF'
+import re, sys
+steps, delegate = (open(p).read() for p in sys.argv[1:])
+ours = " ".join(re.findall(r'^DENY_\w+ = """(.*?)"""', steps, re.S | re.M)).split()
+theirs = re.search(r"DEFAULT_DENY='(.*?)'", delegate, re.S).group(1).split()
+print("same" if sorted(ours) == sorted(theirs) else sorted(set(ours) ^ set(theirs)))
+EOF
+)"
+
+suite_end

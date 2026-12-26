@@ -1,6 +1,6 @@
 # cc- agents: abstract steps, first used by cc-reviewer
 
-Status: idea, nothing is built. Tracked in #460. The current agents stay unchanged, so old and new can be compared.
+Status: the steps SCOPE, RULES, GATHER, RELATE and SPLIT are built and tested without AI, the rest is planned. Tracked in #460. The current agents stay unchanged, so old and new can be compared.
 Builds on the ability types of #195.
 
 ## 1. The idea
@@ -45,12 +45,12 @@ Type as in #195: **D** = script only, **S** = AI only, **D/S** = the AI gives th
 | SCOPE | What is this about? | request (branch, PR, files) | list of targets with their kind | script | D |
 | RULES | What applies here? | targets, context | numbered list of rules with their source | script | D |
 | GATHER | What does it look like? | targets | the material: changed parts and the code around them | script | D |
-| RELATE | What else is connected? | targets | places that use a changed name, matching tests and docs | script | D |
+| RELATE | What else is connected? | targets | places that use a changed name, lists without a new file, called functions, matching tests and docs | script | D |
 | MEASURE | What do the tools say? | targets, configured commands | tool results | script | D |
 | SPLIT | Is it too big for one go? | all of the above, size limit | one or more packages | script | D |
 | JUDGE | What is wrong or missing? | one package, a list of questions | an answer to each question, as findings | **AI** | S |
 | PROBE | Is this claim true? | claim and a command | command, output, exit code | AI asks, script runs | D/S |
-| VERIFY | Is the answer well-formed and backed up? | findings, package, probes | accepted, rejected and marked findings | script | D |
+| VERIFY | Is the answer well-formed and backed up? | findings, package, probes | accepted and unconfirmed findings | script | D |
 | REPORT | How do we tell it? | accepted findings | report in a fixed layout | script | D |
 | ACT | What happens next? | report, policy | a change outside, for example a PR review | script after a human decision | H, D |
 
@@ -79,7 +79,7 @@ Type as in #195: **D** = script only, **S** = AI only, **D/S** = the AI gives th
                                           |         |         |
                                           v         v         v
               +-------- PROBE <-------- JUDGE     JUDGE     JUDGE       <-- AI
-              |  (at most 3 rounds)       ^         |         |
+              |  (starts with one round)  ^         |         |
               +---------------------------+         |         |
                                           +---------+---------+
                                                     |
@@ -101,20 +101,26 @@ The profile is what makes the steps a reviewer. It is short:
 ```
   steps:      SCOPE RULES GATHER RELATE MEASURE SPLIT JUDGE PROBE VERIFY REPORT
   scope:      changes against the main branch
-  measure:    lint, tests, layer check
-  split:      more than 5 files -> one package per file
-  probe:      at most 3 rounds, in a throwaway copy
-  questions:  Q1 errors       Can it fail, and is the failure handled?
+  measure:    lint, matching tests, layer check
+  split:      one package, more only above 40 KB
+  probe:      one round of JUDGE first, more only if the comparison shows the need
+  questions:  Q9 open         Which problems do you see? (asked first)
+              Q1 errors       Can it fail, and is the failure handled?
               Q2 standards    Which numbered rule is broken?
               Q3 structure    Is code in the wrong layer?
               Q4 tests, docs  Are they there, and do they still fit?
               Q5 performance  Is something clearly slow?
               Q6 simplicity   What could be left out?
               Q7 positives    What was done well?
+              Q8 correctness  Does it do what it says? Where too much, where too little?
   acts:       none
 ```
 
 JUDGE gets all questions in one call and must answer each one, if only with "nothing found". VERIFY rejects an answer with a gap. So the AI can still judge wrongly, but it cannot silently skip a question.
+
+Q8 and Q9 were added after the baseline: the current agent also found real problems that none of the first seven questions asks for.
+
+**Missing files:** JUDGE sees only what the scripts collected. It may therefore name files it needs, and the script adds them in a PROBE round, under the same deny list and round limit.
 
 ### Where the duties of code-standards-reviewer go
 
@@ -228,13 +234,25 @@ In two stages, to keep the token use low. Both agents review the same small past
 
 Some faults are spread over several files. Every step except JUDGE is tested without AI. The full plan is in #460.
 
-| Measure | cc-reviewer passes if |
+**Baseline, stage 1** (`code-standards-reviewer`, one run per case): 8 of 8 planted faults, 822,000 tokens, calculated cost $0.81, 34 minutes, of which 29 for tests and other commands.
+
+| Measure | cc-reviewer passes if, over the same cases |
 |---|---|
-| Mistakes | it finds at least as many planted faults, with no more false alarms |
-| Tokens | it uses at most half |
+| Planted faults | it finds as many (stage 1: all 8), also counted alone for faults spread over several files |
+| Other findings | it also finds the important correct ones of the current agent |
+| False alarms | it reports no more |
+| Calculated cost | it needs at most half. The client calculates it at list prices, it is a measure and not a bill |
 | Time | it is at least 30% faster |
 
-The numbers are proposals and must be fixed before the first build. The probe rounds make the token goal harder. Missing a real fault is worse than missing that goal.
+Token counts are recorded beside the cost. If only the cost limit is missed, the result is discussed and `cc-reviewer` is not dropped automatically. Missing a real fault is worse than missing the cost limit.
+
+**Check halfway, without AI:** when the script steps are built, the packages of the stage 1 cases must contain what is needed to see all 8 planted faults. Only then does the first AI call follow. `needed-stage-1.tsv` lists these lines and was written before the scripts, `check-packages.sh` compares.
+
+**Result:** all 22 needed lines are in the packages, for the 8 planted faults and the 2 important other findings of the baseline. Each case fits into one package of 24 to 30 KB, and a second run gives the same bytes. This shows that the AI can see the faults, not that it will find them.
+
+**Order of the build**, with a stop after each part: 1 collect (done), 2 MEASURE, 3 VERIFY and REPORT with handwritten answers, 4 one JUDGE round and the comparison, 5 PROBE and file requests if part 4 shows the need, 6 stage 2, then `codex`.
+
+**Stage 2 stays independent:** cases 4 and 5 are made harder by someone who does not build the scripts, and stay unknown until the scripts are frozen.
 
 ## 11. Decisions
 
