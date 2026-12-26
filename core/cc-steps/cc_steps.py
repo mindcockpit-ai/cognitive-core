@@ -5,6 +5,7 @@ Usage:
   cc_steps.py collect --repo DIR --base REF --profile FILE --out DIR [--head REF]
                       [--skip-measure]
   cc_steps.py step {scope,rules,gather,relate,measure,split} RUN_DIR
+  cc_steps.py finish RUN_DIR
 
 "collect" runs all steps into a new folder. "step" repeats one of them from the
 files in that folder. No step calls an AI or changes the project. All text
@@ -15,7 +16,10 @@ throwaway copies.
 The run folder holds copies of the code: keep it outside the project.
 Formats: docs/architecture/cc-agents-step-contracts.md
 
-Exit codes: 0 done (also with gaps, see "status"), 1 a step failed, 2 usage.
+"finish" checks the answers of the AI in the run folder and prints the report.
+
+Exit codes: 0 done (also with gaps, see "status"), 1 a step failed, 2 usage,
+3 "finish" has no result (see the report).
 """
 from __future__ import annotations
 
@@ -31,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # python3 -I leaves th
 from cc_base import Json, Run, StepError, start  # noqa: E402
 from cc_collect import gather, relate, rules, scope, show_path, split  # noqa: E402
 from cc_measure import measure  # noqa: E402
+from cc_verify import finish  # noqa: E402
 
 # ---- Command line ----
 
@@ -87,10 +92,17 @@ def main() -> int:
     one = commands.add_parser("step", help="repeat one step")
     one.add_argument("name", choices=list(STEPS))
     one.add_argument("run", type=Path)
+    last = commands.add_parser("finish", help="check the answers and write the report")
+    last.add_argument("run", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "collect":
             collect(args)
+        elif args.command == "finish":
+            run = Run(args.run)
+            verdict = finish(run)["verdict"]
+            print((run.folder / "report.md").read_text(encoding="utf-8"), end="")
+            return 3 if verdict == "no_result" else 0
         else:
             run_step(Run(args.run), args.name)
     except (StepError, OSError, ValueError) as error:

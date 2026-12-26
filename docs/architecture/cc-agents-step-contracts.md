@@ -1,6 +1,6 @@
 # cc- agents: input and output of each step
 
-Status: SCOPE, RULES, GATHER, RELATE, MEASURE and SPLIT are built (`core/cc-steps/`), the other steps are a draft. Tracked in #460. Belongs to [cc-reviewer-concept.md](cc-reviewer-concept.md).
+Status: SCOPE, RULES, GATHER, RELATE, MEASURE, SPLIT, VERIFY and REPORT are built (`core/cc-steps/`), the other steps are a draft. Tracked in #460. Belongs to [cc-reviewer-concept.md](cc-reviewer-concept.md).
 
 ## 1. Who prepares input for whom
 
@@ -199,7 +199,8 @@ The package is split only when it is larger than the limit. A target that does n
    {"question": "Q1", "result": "findings", "findings": [
      {"id": "F1", "path": "backup.sh", "line": 12, "severity": "error", "rule": null,
       "problem": "backup.sh still uses MAX_TIME, which no longer exists",
-      "fix": "use MAX_SECS", "evidence": ["M2", "L1"], "tested_by": ["A1"]}]},
+      "fix": "use MAX_SECS", "quote": "timeout \"$MAX_TIME\"",
+      "evidence": ["M2", "L1"], "tested_by": ["A1"]}]},
    {"question": "Q2", "result": "nothing_found", "findings": []}],
  "requests": [
    {"id": "A1", "type": "probe", "claim": "backup.sh stops with an unbound variable",
@@ -207,7 +208,10 @@ The package is split only when it is larger than the limit. A target that does n
 ```
 
 - The open question ("which problems do you see?") comes first, then the checklist.
-- `line` may be `null` when something is missing and has no line.
+- `line` may be `null` when something is missing and has no line, `path` when it concerns the whole change. Then `evidence` is needed.
+- `quote` is the text of the line, or a part of it. A script compares it.
+- A problem is written once. Later questions name it in `refers`, a list of finding IDs.
+- `judged_by` names the client and the model.
 - `result` is `findings`, `nothing_found` or `cannot_tell` (with a `reason`). A missing question makes the answer invalid.
 - `severity` is `error`, `warning`, `info` or `positive`.
 - `rule` is a rule ID, or `null` when no written rule applies.
@@ -233,7 +237,7 @@ The package is split only when it is larger than the limit. A target that does n
 ### 9 VERIFY (script)
 
 - **Input:** the last answer of each package, all outputs of the steps before
-- **Output:** every finding: accepted, or unconfirmed with a reason. None is dropped silently.
+- **Output:** every finding: accepted, or unconfirmed with a reason. None is dropped silently. An answer with a gap makes the package incomplete, but its findings are still checked and shown.
 
 ```json
 {"step": "VERIFY", "format": 1, "status": "OK",
@@ -245,13 +249,14 @@ The package is split only when it is larger than the limit. A target that does n
 |---|---|
 | The file exists, and the line too if one is given | unconfirmed |
 | The line is part of the material, a link or a requested file | unconfirmed |
+| The quote is on that line | corrected if exactly one other shown line has it, else unconfirmed |
 | The rule ID exists | accepted without the rule |
 | The evidence IDs exist | unconfirmed |
 | A test ran and came out as expected | label `unverified`, also when it came out differently: the test may have been wrong |
 
 Two findings on the same line stay two findings. Only the same problem in copies of a file is merged.
 
-`tested` means that the command gave the expected output. It does not prove that the AI drew the right conclusion from it.
+The other label is `tool result`: the evidence is the output of lint or a test. `tested` means that the command gave the expected output. It does not prove that the AI drew the right conclusion from it.
 
 ### 10 REPORT (script)
 
@@ -277,10 +282,10 @@ Two findings on the same line stay two findings. Only the same problem in copies
 
 | Verdict | When |
 |---|---|
-| `no_result` | JUDGE failed for a package, or a target was left out |
-| `changes_needed` | at least one accepted `error` |
-| `ok_with_remarks` | only warnings or infos |
-| `ok` | nothing found, and every question answered |
+| `no_result` | JUDGE failed for a package, a question has no answer, or a target was too large |
+| `changes_needed` | at least one accepted `error`, or a test that fails only with the change |
+| `ok_with_remarks` | warnings, infos, unconfirmed findings, a refused file, or a question answered with `cannot_tell` |
+| `ok` | none of these |
 
 `no_result` is checked first. A failed review never looks like a clean one. Unconfirmed findings stand in their own part of the report, with the reason.
 

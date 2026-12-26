@@ -1,6 +1,6 @@
 # cc- agents: abstract steps, first used by cc-reviewer
 
-Status: the steps SCOPE, RULES, GATHER, RELATE, MEASURE and SPLIT are built and tested without AI, the rest is planned. Tracked in #460. The current agents stay unchanged, so old and new can be compared.
+Status: the steps SCOPE, RULES, GATHER, RELATE, MEASURE, SPLIT, VERIFY and REPORT are built and tested without AI, the rest is planned. Tracked in #460. The current agents stay unchanged, so old and new can be compared.
 Builds on the ability types of #195.
 
 ## 1. The idea
@@ -250,7 +250,7 @@ Token counts are recorded beside the cost. If only the cost limit is missed, the
 
 **Result:** all 22 needed lines are in the packages, for the 8 planted faults and the 2 important other findings of the baseline. Each case fits into one package of 24 to 30 KB, and a second run gives the same bytes. This shows that the AI can see the faults, not that it will find them.
 
-**Order of the build**, with a stop after each part: 1 collect (done), 2 MEASURE (done, without a layer check), 3 VERIFY and REPORT with handwritten answers, 4 one JUDGE round and the comparison, 5 PROBE and file requests if part 4 shows the need, 6 stage 2, then `codex`.
+**Order of the build**, with a stop after each part: 1 collect (done), 2 MEASURE (done, without a layer check), 3 VERIFY and REPORT with handwritten answers (done), 4 one JUDGE round and the comparison, 5 PROBE and file requests if part 4 shows the need, 6 stage 2, then `codex`.
 
 **Stage 2 stays independent:** cases 4 and 5 are made harder by someone who does not build the scripts, and stay unknown until the scripts are frozen.
 
@@ -261,6 +261,12 @@ Decided:
 1. **One script is in charge** and calls the AI for JUDGE. If the AI started the scripts, it could skip one again.
 2. **PROBE runs in a throwaway copy** of the project, with the safety hooks and a time limit. No container in version 1. See the [step contracts](cc-agents-step-contracts.md), section 7.
 3. **Claude first.** The format is independent of the client from the start. Version 1 is built and compared with Claude only, then `codex` as the proof.
+
+Known limits of MEASURE, decided:
+
+- **Matching tests only.** A fault that shows only in a test without a visible link is missed. This stays, the full test run before a commit covers it. Stage 2 shows whether an important test is left out.
+- **Installed packages** in the project folder (`node_modules`, virtual environments) are missing in the throwaway copies. To be solved after the comparison and before any installation in another project.
+- **No script for the layer check.** JUDGE looks at it (Q3). Decided after the comparison; one of the harder stage 2 cases should contain such a fault.
 
 Open:
 

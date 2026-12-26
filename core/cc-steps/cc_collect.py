@@ -650,8 +650,9 @@ def split(run: Run) -> Json:
             groups[-1].append(part)
         else:
             groups.append([part])
-    for old in run.folder.glob("package-P*.json"):
-        old.unlink()
+    for pattern in ("package-P*.json", "answer-P*.json", "probe-P*.json"):  # answers belong to their package
+        for old in run.folder.glob(pattern):
+            old.unlink()
     result = {"packages": [], "left_out": left_out}
     for number, group in enumerate(groups, 1):
         links = [x for p in group for x in p[3]]
