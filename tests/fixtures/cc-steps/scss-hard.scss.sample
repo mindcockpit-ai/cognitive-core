@@ -1,0 +1,60 @@
+@use 'sass:map';
+
+$breakpoints: (sm: 36em, md: 48em);
+$closer: "}";
+// .ghost { color: red; }
+
+@function space($step: 1) {
+  @return $step * 0.5rem;
+}
+
+@mixin respond($name) {
+  @media (min-width: map.get($breakpoints, $name)) {
+    @content;
+  }
+}
+
+%clearfix {
+  &::after {
+    content: "{";
+    display: table;
+  }
+}
+
+@each $name, $size in $breakpoints {
+  .col-#{$name} {
+    max-width: $size;
+  }
+}
+
+.layout {
+  @extend %clearfix;
+  width: calc(100% - #{space(2)});
+  background: url(//example.com/a.png); // {
+
+  @include respond(md) {
+    display: flex;
+  }
+
+  > .item-#{map.get((a: 1), a)},
+  + .item {
+    margin: space();
+    /* } */
+  }
+
+  .theme-dark & {
+    color: white;
+  }
+
+  font: {
+    family: serif;
+    size: 1rem;
+  }
+}
+
+@mixin theme($map: (
+  fg: black,
+  bg: white,
+)) {
+  color: map.get($map, fg);
+}

@@ -1,0 +1,55 @@
+-- CREATE TABLE ghost (id int);
+/* CREATE VIEW ghost_view AS SELECT 1; */
+
+CREATE TABLE "audit log" (
+    id      BIGSERIAL PRIMARY KEY,
+    note    TEXT DEFAULT 'semi; colon ) and END;',
+    "end"   TIMESTAMP
+);
+
+CREATE OR REPLACE FUNCTION close_orders(
+    p_before DATE,
+    p_label  TEXT DEFAULT 'it''s closed; END'
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+AS $body$
+DECLARE
+    v_count INTEGER := 0;
+    v_row   RECORD;
+BEGIN
+    FOR v_row IN SELECT id, amount FROM orders LOOP
+        BEGIN
+            IF v_row.amount > 0 THEN
+                v_count := v_count + 1;
+            END IF;
+        EXCEPTION
+            WHEN others THEN
+                RAISE NOTICE 'skipped; %', v_row.id;
+        END;
+    END LOOP;
+    EXECUTE $$ SELECT ';' $$;
+    RETURN CASE WHEN v_count > 0 THEN v_count ELSE 0 END;
+END;
+$body$;
+
+UPDATE orders SET status = 'x;y' WHERE id = 0;
+
+CREATE PROCEDURE reset_totals()
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    BEGIN
+        UPDATE totals SET amount = 0 WHERE id > 0; -- END; )
+    END;
+    INSERT INTO totals VALUES (0);
+END
+$$;
+
+CREATE TRIGGER trg_orders_audit
+    AFTER UPDATE ON orders
+    FOR EACH ROW
+    WHEN (OLD.status IS DISTINCT FROM NEW.status)
+    EXECUTE FUNCTION write_audit();
+
+SELECT close_orders(CURRENT_DATE);

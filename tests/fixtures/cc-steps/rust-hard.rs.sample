@@ -1,0 +1,68 @@
+use std::future::Future;
+
+const HELP: &str = r#"usage: { "parse" }
+fn ghost() {
+}"#;
+
+/* outer /* nested } */ still a comment } */
+
+#[derive(Debug, Clone)]
+pub struct Cursor<'a> {
+    text: &'a str,
+    position: usize,
+}
+
+impl<'a> Cursor<'a> {
+    pub(crate) fn new(text: &'a str) -> Self {
+        Cursor { text, position: 0 }
+    }
+
+    pub(crate) async fn read_until<F>(
+        &mut self,
+        stop: F,
+    ) -> &'a str
+    where
+        F: Fn(char) -> bool + Send + 'a,
+    {
+        let start = self.position;
+        for c in self.text[start..].chars() {
+            if stop(c) {
+                break;
+            }
+            self.position += c.len_utf8();
+        }
+        &self.text[start..self.position]
+    }
+
+    pub fn kind(&self, c: char) -> u8 {
+        match c {
+            '{' | '}' => b'{',
+            '\'' | '"' => b'\'',
+            _ => br"}"[0],
+        }
+    }
+}
+
+pub fn longest<'a, 'b: 'a>(left: &'a str, right: &'b str) -> &'a str {
+    fn size(s: &str) -> usize {
+        s.len()
+    }
+    'outer: loop {
+        if size(left) >= size(right) {
+            break 'outer left;
+        }
+        break right;
+    }
+}
+
+pub const unsafe fn first(data: *const u8) -> u8 { *data }
+
+fn wrap<T>(value: T) -> impl Future<Output = T>
+where
+    T: Send,
+{
+    async move {
+        println!("{{ {} }}", "}");
+        value
+    }
+}

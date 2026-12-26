@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- <script> function ghost() { } </script> -->
+  <title>Braces { } and function x() {</title>
+  <style media="screen">
+    /* </head> } */
+    q::after { content: "}"; }
+
+    @media (max-width: 30em) {
+      nav > a,
+      nav > button {
+        display: block;
+      }
+    }
+  </style>
+</head>
+<body onload="init({ debug: false })">
+  <p>It's a page with a lone } brace and an apostrophe.</p>
+  <div data-config='{"open": "{"}'>
+    function notCode() {
+    }
+  </div>
+  <script type="application/json" id="data">
+    { "name": "function fake() {", "close": "}" }
+  </script>
+  <script>
+    function init(options) {
+      const end = "<\/script>";
+      const pattern = /[/{]/;
+      function log(message) {
+        console.log(`${message}: ${JSON.stringify({ ...options })}`);
+      }
+      log(end + pattern.source);
+    }
+
+    window.addEventListener('resize', () => {
+      init({});
+    });
+  </script>
+  <pre>
+body { color: red; }
+  </pre>
+  <script>function late() { return "}"; }</script>
+</body>
+</html>

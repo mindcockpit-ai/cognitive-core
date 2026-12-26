@@ -1,0 +1,70 @@
+package com.example.parsing;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+public class TemplateParser<T extends Comparable<? super T>> {
+    private static final char OPEN = '{';
+    private static final char CLOSE = '}';
+    private static final String USAGE = """
+        usage: parse { <name> }
+        } this line is text, not code
+        \""" still inside the block
+        """;
+
+    TemplateParser() {
+        // a closing brace in a comment: }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public <K, V> Map<K, List<V>> group(
+            Map<K, List<V>> source,
+            Comparator<? super V> order)
+    {
+        source.values().forEach((list) -> {
+            list.sort(order);
+        });
+        return source;
+    }
+
+    int depth(String text) {
+        int level = 0;
+        for (char c : text.toCharArray()) {
+            switch (c) {
+                case OPEN -> level++;
+                case CLOSE -> level--;
+                case '\'' -> level += 0;
+                default -> { }
+            }
+        }
+        return level;
+    }
+
+    int depth(String text, int start) {
+        return depth(text.substring(start)) + "}{".length();
+    }
+
+    static Comparator<String> byLength() {
+        return new Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                return Integer.compare(a.length(), b.length());
+            }
+        };
+    }
+
+    /* } */
+    public static class Builder {
+        private String prefix = "{";
+
+        public Builder prefix(String value) { this.prefix = value; return this; }
+
+        synchronized String build() {
+            return prefix + CLOSE;
+        }
+    }
+    record Token(String text, int position) {
+        Token {
+            if (position < 0) throw new IllegalArgumentException("{position}");
+        }
+    }
+}

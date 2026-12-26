@@ -1,0 +1,61 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+
+my $open  = '{';
+my $close = "}";
+my @stack = ($open);
+
+sub count_braces {
+    my ($text) = @_;
+    my $opens  = () = $text =~ /\{/g;
+    my $closes = () = $text =~ m{\}}g;
+    return $opens - $closes;   # }
+}
+
+sub clean
+{
+    my ($text) = @_;
+    $text =~ s/[{}]//g;
+    $text =~ s{ \{ (\w+) \} }{$1}gx;
+    $text =~ tr/{}/()/;
+    return $text;
+}
+
+=head1 NOTES
+
+sub ghost {
+}
+
+=cut
+
+sub usage {
+    my $last = $#stack;
+    print <<"END_USAGE";
+Usage: braces { file }
+}
+END_USAGE
+    return $last;
+}
+
+sub make_matcher {
+    my %pair = (q{(} => q{)}, qw([ ]));
+    my $re = qr/^ [{(\[] $/x;
+    return sub {
+        my ($char) = @_;
+        return $char =~ $re ? $pair{$char} : undef;
+    };
+}
+
+sub with_prototype($$) {
+    my ($x, $y) = @_;
+    if ($x =~ m#\}#) {
+        return "${x}}";
+    }
+    return $y / 2;    # not a regex: /{/
+}
+
+print usage(), clean($close), "\n";
+
+__END__
+sub trailing {

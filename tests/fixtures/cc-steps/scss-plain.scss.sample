@@ -1,0 +1,39 @@
+@use 'sass:color';
+
+$primary: #0a5c8f;
+$radius: 4px;
+
+@mixin focus-ring($color) {
+  outline: 2px solid $color;
+  outline-offset: 2px;
+}
+
+.navbar {
+  display: flex;
+  padding: 0 1rem;
+
+  .navbar-brand {
+    font-weight: 700;
+  }
+
+  a {
+    color: $primary;
+
+    &:hover {
+      color: color.adjust($primary, $lightness: -10%);
+    }
+
+    &:focus {
+      @include focus-ring($primary);
+    }
+  }
+}
+
+.btn {
+  border-radius: $radius;
+
+  &--primary {
+    background: $primary;
+    color: white;
+  }
+}

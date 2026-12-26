@@ -1,0 +1,56 @@
+import {
+  Component, EventEmitter, HostListener, Input, Output,
+} from '@angular/core';
+
+@Component({
+  selector: 'app-search[data-kind="{box}"]',
+  template: `
+    @if (open) {
+      <input placeholder="don't type }" [value]="term" />
+    } @else {
+      <span>{{ '{' + term + '}' }}</span>
+    }
+  `,
+  host: { '[class.open]': 'open', '(keydown.escape)': 'close()' },
+})
+export class SearchComponent {
+  @Input({ required: true, transform: (v: string) => v.trim() })
+  term!: string;
+
+  @Output() readonly picked = new EventEmitter<{ value: string }>();
+
+  open = false;
+
+  constructor() {}
+
+  @Input()
+  set initial(value: string) {
+    this.term = value || '}';
+  }
+
+  @HostListener('window:resize', ['$event'])
+  onResize(event: Event): void {
+    if (this.open) {
+      this.close();
+    }
+  }
+
+  close(): void { this.open = false; }
+
+  async search(
+    query: string,
+    options: { limit?: number; exact?: boolean } = {},
+  ): Promise<{ hits: string[] }> {
+    const pattern = /[/{]/;
+    const hits = [query]
+      .filter((q) => !pattern.test(q))
+      .map((q) => {
+        return `${q}:${options.limit ?? `{${q.length}}`}`;
+      });
+    return { hits };
+  }
+
+  private highlight = (text: string): string => {
+    return text.replace(/}/g, '&#125;');
+  };
+}

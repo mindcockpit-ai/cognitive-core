@@ -1,0 +1,52 @@
+package com.example.inventory;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Keeps the stock level of items in memory.
+ */
+public class StockService {
+
+    private static final int REORDER_LEVEL = 5;
+
+    private final List<Item> items = new ArrayList<>();
+
+    public StockService() {
+        items.add(new Item("bolt", 40));
+    }
+
+    public void add(String name, int count) {
+        Objects.requireNonNull(name, "name");
+        if (count <= 0) {
+            throw new IllegalArgumentException("count must be positive");
+        }
+        items.add(new Item(name, count));
+    }
+
+    public List<String> lowStock() {
+        List<String> result = new ArrayList<>();
+        for (Item item : items) {
+            if (item.count < REORDER_LEVEL) {
+                result.add(item.name);
+            }
+        }
+        return result;
+    }
+
+    @Override
+    public String toString() {
+        return "StockService(" + items.size() + ")";
+    }
+
+    private static final class Item {
+        private final String name;
+        private final int count;
+
+        Item(String name, int count) {
+            this.name = name;
+            this.count = count;
+        }
+    }
+}

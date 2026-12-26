@@ -1,0 +1,67 @@
+import React, { Component, useCallback } from 'react';
+
+type Props<T = { label: string }> = {
+  items: T[];
+  title?: string;
+};
+
+export function Notice({ title = "}" }: { title?: string }) {
+  return (
+    <div className="notice">
+      <p>It's here, don't close the { title } brace</p>
+      <span>{'{'} literal {'}'}</span>
+      {/* } */}
+    </div>
+  );
+}
+
+export const Menu = <T extends { label: string },>({
+  items,
+}: Props<T>): React.JSX.Element => {
+  const pick = useCallback(
+    (index: number) => {
+      return items[index];
+    },
+    [items],
+  );
+
+  function renderItem(item: T, index: number) {
+    return (
+      <li key={index} style={{ margin: 0 }} onClick={() => pick(index)}>
+        {item.label}'s entry
+      </li>
+    );
+  }
+
+  return (
+    <>
+      <ul className={`menu ${items.length ? `menu--${items.length}` : ''}`}>
+        {items.map(renderItem)}
+      </ul>
+      <br />
+    </>
+  );
+};
+
+export class Panel extends Component<Props, { open: boolean }> {
+  state = { open: false };
+
+  toggle = () => {
+    this.setState(({ open }) => ({ open: !open }));
+  };
+
+  get heading(): string {
+    return this.props.title?.replace(/[<{]/g, '') ?? "Panel's }";
+  }
+
+  render() {
+    const { open } = this.state;
+    return (
+      <div>
+        <h2>{this.heading}</h2>
+        {open && <Notice title="{" />}
+        <button onClick={this.toggle}>Show / hide</button>
+      </div>
+    );
+  }
+}
