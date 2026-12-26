@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from cc_base import (PRIVATE_KEY, SECRET_WORD, Json, Run, StepError, conf_value, git, hide_secrets, is_test, kind_of,
+from cc_base import (PRIVATE_ENV, PRIVATE_KEY, Json, Run, StepError, conf_value, git, hide_secrets, is_test, kind_of,
                      read_blobs, read_tree)
 from cc_collect import Relations
 
@@ -26,7 +26,6 @@ LINT_SECONDS = 60
 # A lint command that names one of these but does not find it checks less than it should
 LINTERS = {"shellcheck": "shell", "ruff": "python", "flake8": "python", "pylint": "python", "eslint": "code",
            "perlcritic": "code", "golangci-lint": "code", "checkstyle": "code"}
-PRIVATE_ENV = re.compile(rf"(?i){SECRET_WORD}|_KEY$|_AUTH|^(GH|GITHUB|GIT|ANTHROPIC|CLAUDE|OPENAI|CODEX)_")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 FAILURE = re.compile(r"(?i)\b(fail(ed|ure|ures)?|errors?|not ok|traceback|panic|expected|unbound variable|not found)\b")
 PASSED = re.compile(r"\bPASS(ED)?\b|\b0 (failed|failures|errors)\b")

@@ -174,6 +174,7 @@ def verify(run: Run) -> Json:
     unconfirmed: List[Json] = []
     packages: List[Json] = []
     open_questions: List[Json] = []
+    needs: List[Json] = []
     names = sorted((p.stem for p in run.folder.glob("package-P*.json")), key=lambda n: int(n.rsplit("P", 1)[1]))
     for name in names:
         package = run.read(name)
@@ -189,6 +190,9 @@ def verify(run: Run) -> Json:
         probes = {r["request"]: r for p in sorted(run.folder.glob(f"probe-{package['id']}-*.json"))
                   for r in json.loads(p.read_text(encoding="utf-8"))["results"]}
         answers = answer.get("answers") if isinstance(answer, dict) else None
+        wanted = answer.get("needs") if isinstance(answer, dict) else None
+        needs += [{"path": clean(str(n.get("path"))), "reason": clean(str(n.get("reason")))}
+                  for n in (wanted if isinstance(wanted, list) else [])[:5] if isinstance(n, dict)]
         # An answer with a gap is not complete, but its findings are still worth a look
         for part in answers if isinstance(answers, list) else []:
             if not isinstance(part, dict):
@@ -219,7 +223,7 @@ def verify(run: Run) -> Json:
     if not packages:
         gaps.append("there is no package")
     return run.write("verified", "VERIFY", gaps, accepted=accepted, unconfirmed=unconfirmed, packages=packages,
-                     open_questions=open_questions)
+                     open_questions=open_questions, needs=needs)
 
 
 def clean(text: str) -> str:
@@ -279,6 +283,7 @@ def report(run: Run) -> Json:
 
     not_checked = [f"{show_path(w['path'])}: {w['reason']}" for w in gathered["withheld"]]
     not_checked += [f"question {q['question']}: {q['reason']}" for q in verified["open_questions"]]
+    not_checked += [f"the AI would need {n['path']}: {n['reason']}" for n in verified["needs"]]
     not_checked += [f"{x['tool']}: {x['reason']}" for x in measured["results"] if x["status"] != "OK"]
     not_checked += [f"{s['step']}: {show_path(s['reason'])}" for s in (scope, run.read("rules"), run.read("related"))
                     if s["status"] != "OK"]

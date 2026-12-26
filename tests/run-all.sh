@@ -58,6 +58,7 @@ suite_pretty_name() {
         40-cc-steps.sh) echo "Script Steps of cc- Agents" ;;
         41-cc-measure.sh) echo "Measure Step of cc- Agents" ;;
         42-cc-verify.sh) echo "Verify and Report Steps of cc- Agents" ;;
+        43-cc-judge.sh) echo "Judge Step of cc- Agents" ;;
         *) echo "$1" ;;
     esac
 }

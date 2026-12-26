@@ -68,6 +68,8 @@ SECRETS = [
     re.compile(r"(?i)" + SECRET_WORD + r"[\w-]*\s*[:=]\s*(?=[^\s]*\d)([^\s\"'$<>{}()\[\],;]{8,})\s*$"),
 ]
 EXAMPLES = {"secret", "password", "passwd", "pass", "token", "changeme", "example", "your-token", "your_token"}
+# Variables that no other program gets from us
+PRIVATE_ENV = re.compile(rf"(?i){SECRET_WORD}|_KEY$|_AUTH|^(GH|GITHUB|GIT|ANTHROPIC|CLAUDE|OPENAI|CODEX)_")
 HIDDEN = "[HIDDEN: possible password or key]"
 
 

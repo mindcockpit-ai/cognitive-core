@@ -1,6 +1,6 @@
 # cc- agents: input and output of each step
 
-Status: SCOPE, RULES, GATHER, RELATE, MEASURE, SPLIT, VERIFY and REPORT are built (`core/cc-steps/`), the other steps are a draft. Tracked in #460. Belongs to [cc-reviewer-concept.md](cc-reviewer-concept.md).
+Status: SCOPE, RULES, GATHER, RELATE, MEASURE, SPLIT, JUDGE (one round), VERIFY and REPORT are built (`core/cc-steps/`), the other steps are a draft. Tracked in #460. Belongs to [cc-reviewer-concept.md](cc-reviewer-concept.md).
 
 ## 1. Who prepares input for whom
 
@@ -202,6 +202,7 @@ The package is split only when it is larger than the limit. A target that does n
       "fix": "use MAX_SECS", "quote": "timeout \"$MAX_TIME\"",
       "evidence": ["M2", "L1"], "tested_by": ["A1"]}]},
    {"question": "Q2", "result": "nothing_found", "findings": []}],
+ "needs": [{"path": "restore.sh", "reason": "does it use the same limit?"}],
  "requests": [
    {"id": "A1", "type": "probe", "claim": "backup.sh stops with an unbound variable",
     "command": "bash backup.sh --dry-run", "expect": {"exit": 1, "output_contains": "MAX_TIME"}}]}
@@ -216,7 +217,9 @@ The package is split only when it is larger than the limit. A target that does n
 - `severity` is `error`, `warning`, `info` or `positive`.
 - `rule` is a rule ID, or `null` when no written rule applies.
 - `type` is `probe`, or `file` with a `path` and a `reason` when something is missing in the package.
-- Invalid form: one more try with the error message, then `FAILED`.
+- `needs` names at most 5 files the AI would have to see. In version 1 they are only reported, to learn whether more rounds are worth it. `requests` belongs to PROBE and is not asked for yet.
+- Invalid form: one more try with the error message. A failed client, a used-up limit or an answer from another model is not repeated and gives `FAILED`.
+- The client runs without tools in an empty folder, without variables that can hold keys. `judge.json` records tokens, cost and time of every call.
 
 ### 8 PROBE (the AI writes the input, a script runs it)
 

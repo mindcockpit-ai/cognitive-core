@@ -5,10 +5,11 @@ Usage:
   cc_steps.py collect --repo DIR --base REF --profile FILE --out DIR [--head REF]
                       [--skip-measure]
   cc_steps.py step {scope,rules,gather,relate,measure,split} RUN_DIR
+  cc_steps.py judge RUN_DIR --client claude --model ID --budget USD [--show]
   cc_steps.py finish RUN_DIR
 
 "collect" runs all steps into a new folder. "step" repeats one of them from the
-files in that folder. No step calls an AI or changes the project. All text
+files in that folder. No step changes the project, and only "judge" calls an AI. All text
 comes from git objects, so untracked files are never read. The one exception is
 the project's conf file. Only "measure" runs project code: lint and tests, in
 throwaway copies.
@@ -16,6 +17,8 @@ throwaway copies.
 The run folder holds copies of the code: keep it outside the project.
 Formats: docs/architecture/cc-agents-step-contracts.md
 
+"judge" COSTS TOKENS: it sends the packages to the AI client. With --show it only
+prints the command. The client gets no tools and no access to the project.
 "finish" checks the answers of the AI in the run folder and prints the report.
 
 Exit codes: 0 done (also with gaps, see "status"), 1 a step failed, 2 usage,
@@ -24,6 +27,7 @@ Exit codes: 0 done (also with gaps, see "status"), 1 a step failed, 2 usage,
 from __future__ import annotations
 
 import argparse
+import shlex
 import sys
 from pathlib import Path
 from typing import Callable, Dict, Tuple
@@ -34,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # python3 -I leaves th
 # pylint: disable=wrong-import-position
 from cc_base import Json, Run, StepError, start  # noqa: E402
 from cc_collect import gather, relate, rules, scope, show_path, split  # noqa: E402
+from cc_judge import CLIENTS, Request, judge, prompt_for, schema  # noqa: E402
 from cc_measure import measure  # noqa: E402
 from cc_verify import finish  # noqa: E402
 
@@ -79,6 +84,23 @@ def collect(args: argparse.Namespace) -> None:
         print(f"left out for size: {', '.join(result['left_out'])}")
 
 
+def ask_ai(args: argparse.Namespace) -> None:
+    run = Run(args.run)
+    if args.show:
+        questions = [q["id"] for q in run.settings["questions"]]
+        command = CLIENTS[args.client].command(Request("", schema(questions), args.model, args.budget, 0))
+        print(shlex.join(command))
+        for path in sorted(run.folder.glob("package-P*.json")):
+            print(f"{path.stem}: {len(prompt_for(run.read(path.stem), questions).encode('utf-8', 'replace'))} bytes on stdin")
+        return
+    result = judge(run, args.client, args.model, args.budget)
+    total = result["total"]
+    print(f"JUDGE: {result['status']}, {len(result['calls'])} calls, {total['seconds']} s, "
+          f"{sum(total[k] for k in ('input', 'output', 'cache_read', 'cache_creation'))} tokens, {total['cost_usd']:.4f} USD")
+    if result["status"] != "OK":
+        print(show_path(result["reason"]))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Script steps of the cc- agents")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -92,12 +114,20 @@ def main() -> int:
     one = commands.add_parser("step", help="repeat one step")
     one.add_argument("name", choices=list(STEPS))
     one.add_argument("run", type=Path)
+    ask = commands.add_parser("judge", help="ask the AI (costs tokens)")
+    ask.add_argument("run", type=Path)
+    ask.add_argument("--client", choices=list(CLIENTS), required=True)
+    ask.add_argument("--model", required=True, help="full model id")
+    ask.add_argument("--budget", type=float, required=True, help="emergency stop in USD for the whole run")
+    ask.add_argument("--show", action="store_true", help="print the command and call nothing")
     last = commands.add_parser("finish", help="check the answers and write the report")
     last.add_argument("run", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "collect":
             collect(args)
+        elif args.command == "judge":
+            ask_ai(args)
         elif args.command == "finish":
             run = Run(args.run)
             verdict = finish(run)["verdict"]

@@ -1,6 +1,6 @@
 # cc- agents: abstract steps, first used by cc-reviewer
 
-Status: the steps SCOPE, RULES, GATHER, RELATE, MEASURE, SPLIT, VERIFY and REPORT are built and tested without AI, the rest is planned. Tracked in #460. The current agents stay unchanged, so old and new can be compared.
+Status: the steps SCOPE, RULES, GATHER, RELATE, MEASURE, SPLIT, JUDGE (one round), VERIFY and REPORT are built and tested without AI, the rest is planned. Tracked in #460. The current agents stay unchanged, so old and new can be compared.
 Builds on the ability types of #195.
 
 ## 1. The idea

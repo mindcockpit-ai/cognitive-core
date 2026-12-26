@@ -8,6 +8,7 @@ Test set for #460: `code-standards-reviewer` against `cc-reviewer`. Six real cha
 | `cases/<case>/` | source commit, title and planted faults |
 | `verify-cases.sh` | shows that every planted fault is real, and what the closest existing tests report |
 | `run-baseline.sh` | runs one review and records the result. **Costs tokens** |
+| `run-cc-reviewer.sh` | the same for `cc-reviewer`. **Costs tokens** |
 | `test-run-baseline.sh` | tests that script with a stand-in client, without AI |
 | `check-packages.sh` | checks without AI that the packages of `cc-reviewer` contain every line in `needed-stage-1.tsv` |
 | `EXPECTED.md` | the expected findings, written before the first review |
