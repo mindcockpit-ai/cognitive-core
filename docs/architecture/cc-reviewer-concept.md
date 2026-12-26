@@ -250,7 +250,9 @@ Token counts are recorded beside the cost. If only the cost limit is missed, the
 
 **Result:** all 22 needed lines are in the packages, for the 8 planted faults and the 2 important other findings of the baseline. Each case fits into one package of 24 to 30 KB, and a second run gives the same bytes. This shows that the AI can see the faults, not that it will find them.
 
-**Order of the build**, with a stop after each part: 1 collect (done), 2 MEASURE (done, without a layer check), 3 VERIFY and REPORT with handwritten answers (done), 4 one JUDGE round and the comparison, 5 PROBE and file requests if part 4 shows the need, 6 stage 2, then `codex`.
+**Result of stage 1:** `cc-reviewer` found the same 8 of 8 planted faults with 60,000 tokens, calculated cost $0.31 and 5.4 minutes, without a false alarm. All limits are kept. It missed one correct finding of the current agent. The cases were known while the scripts were written, so stage 2 decides. Details: `tests/comparison/reviewer/results/stage-1/comparison.md`.
+
+**Order of the build**, with a stop after each part: 1 collect (done), 2 MEASURE (done, without a layer check), 3 VERIFY and REPORT with handwritten answers (done), 4 one JUDGE round and the comparison (done), 5 PROBE and file requests if part 4 shows the need, 6 stage 2, then `codex`.
 
 **Stage 2 stays independent:** cases 4 and 5 are made harder by someone who does not build the scripts, and stay unknown until the scripts are frozen.
 
