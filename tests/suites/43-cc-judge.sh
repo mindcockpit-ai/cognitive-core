@@ -3,7 +3,8 @@
 #   - the client gets no tools, no project and no private variables
 #   - a wrong form gets one more try; a failed client, a limit or another model does not
 #   - tokens and cost of every call are counted
-# "claude" is a stand-in that records its call. No AI is ever called.
+#   - "codex" works only when the project names it, and any use of a tool is a failure
+# "claude" and "codex" are stand-ins that record their calls. No AI is ever called.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -172,5 +173,119 @@ refused "budget 0" "1|cc_steps: the budget must be above 0" --client claude --mo
 refused "unknown client" "invalid choice" --client other --model claude-test-1 --budget 1
 refused "--show" "0|claude -p --model claude-test-1 --tools ''" --client claude --model claude-test-1 --budget 1 --show
 assert_eq "refused and --show: nothing was called" "0" "$(find "$STUB" -name 'call-*' | wc -l | tr -d ' ')"
+
+# ---- codex: a stand-in with the event stream of version 0.180.0 (#463) ----
+cat > "$T/bin/codex" << 'EOF'
+#!/usr/bin/env python3
+import json, os, sys
+stub = os.environ["STUB"]
+mode = open(stub + "/mode").read().strip()
+if sys.argv[1:] == ["--version"]:
+    print("codex-cli " + ("0.999.0" if mode == "new" else "0.180.0"))
+    sys.exit()
+count = len([f for f in os.listdir(stub) if f.startswith("call-")]) + 1
+schema = json.load(open(sys.argv[sys.argv.index("--output-schema") + 1]))
+json.dump({"client": "codex", "args": sys.argv[1:], "prompt": sys.stdin.read(), "files": sorted(os.listdir(".")), "cwd": os.getcwd(),
+           "env": sorted(os.environ)}, open("%s/call-%d" % (stub, count), "w"))
+questions = schema["properties"]["answers"]["items"]["properties"]["question"]["enum"]
+good = {"answers": [{"question": q, "result": "nothing_found", "reason": None, "refers": [], "findings": []} for q in questions], "needs": []}
+def out(kind, **more): print(json.dumps(dict(more, type=kind)))
+def item(kind, state="completed", **more): out("item." + state, item=dict(more, id="item_1", type=kind))
+if mode == "signin":
+    print("Not logged in. Run `codex login`", file=sys.stderr)
+    sys.exit(1)
+out("thread.started", thread_id="x")
+out("turn.started")
+item("reasoning", text="Let me see")
+item("error", message="only a warning", severity="warning")
+if mode == "exec": item("tool_call", tool="exec")
+if mode == "started": item("tool_call", "started", tool="exec")
+if mode == "patch": item("file_change", changes=[], status="failed")
+if mode == "future": item("something_new")
+if mode == "event": out("tool.used")
+if mode == "reroute": item("error", message="model rerouted: gpt-0-test -> gpt-0-mini")
+if mode == "reconnect": out("error", message="Reconnecting 1/5")
+if mode == "failed":
+    out("turn.failed", error={"message": "budget exhausted"})
+    sys.exit(1)
+if mode == "gap" or (mode == "gap-once" and count == 1): good["answers"].pop()
+item("agent_message", text=json.dumps(good))
+out("turn.completed", usage={"input_tokens": 1000, "cached_input_tokens": 400, "output_tokens": 50, "reasoning_output_tokens": 20})
+EOF
+chmod +x "$T/bin/codex"
+
+# codex <mode> [tokens]: sets RC, OUT, CALLS and VERDICT
+codex() {
+    rm -f "$STUB"/call-*
+    echo "$1" > "$STUB/mode"
+    RC=0
+    OUT=$(PATH="$T/bin:$PATH" OPENAI_API_KEY=x CODEX_HOME="$T/codex-home" python3 -I "$STEPS" judge "$T/run" \
+        --client codex --model gpt-0-test --max-tokens "${2:-9000}" 2>&1) || RC=$?
+    CALLS=$(find "$STUB" -name 'call-*' | wc -l | tr -d ' ')
+    python3 -I "$STEPS" finish "$T/run" > "$T/report" 2>&1 || true
+    VERDICT=$(head -1 "$T/report")
+}
+OFF="1|0|cc_steps: client 'codex' is not allowed: CC_REVIEW_CLIENTS in cognitive-core.conf does not name it"
+codex good
+assert_eq "codex: refused when nothing is configured" "$OFF" "${RC}|${CALLS}|${OUT}"
+echo 'CC_REVIEW_CLIENTS="claude"' > "$P/cognitive-core.conf"
+codex good
+assert_eq "codex: refused when the list does not name it" "$OFF" "${RC}|${CALLS}|${OUT}"
+echo 'CC_REVIEW_CLIENTS="codex"' > "$P/cognitive-core.conf"
+judge good
+assert_contains "claude: refused when only codex is named" "${CALLS}|${OUT}" "0|cc_steps: client 'claude' is not allowed"
+echo 'CC_REVIEW_CLIENTS="claude codex"' > "$P/cognitive-core.conf"
+judge crash
+assert_eq "no fallback: a failed claude does not lead to codex" "1|[]" \
+    "${CALLS}|$(q "$STUB/call-1" "[d['client']] if 'client' in d else []")"
+
+codex good
+assert_eq "codex: a good answer goes through to the report" "0|1|# Review: OK" "${RC}|${CALLS}|${VERDICT}"
+assert_contains "codex: tokens are counted, no price is invented" "$OUT" "1050 tokens, price not reported"
+assert_contains "codex: named in the report" "$(cat "$T/report")" "Judged by: codex, gpt-0-test"
+args="$(q "$STUB/call-1" "' '.join(d['args'])")"
+for option in "exec --json --model gpt-0-test" "--sandbox read-only" "--ephemeral" "--ignore-user-config" "--ignore-rules" "--no-subagents" \
+    "--web-search disabled" "--disable shell_tool" "--disable unified_exec" "limit_tokens=9000"; do
+    assert_contains "codex: ${option}" "$args" "$option"
+done
+assert_eq "codex: works in an empty folder" "['.git'] True" "$(q "$STUB/call-1" "str(d['files']) + ' ' + str('shop' not in d['cwd'])")"
+assert_eq "codex: its login folder is passed on, no key" "['CODEX_HOME']" \
+    "$(q "$STUB/call-1" "[e for e in d['env'] if e in ('CODEX_HOME', 'OPENAI_API_KEY')]")"
+codex reconnect
+assert_eq "codex: a repeated connection is no failure" "1|# Review: OK" "${CALLS}|${VERDICT}"
+
+expect_codex() { # mode calls reason [tokens]
+    codex "$1" "${4:-9000}"
+    assert_eq "codex $1: $2 calls and no result" "$2|# Review: NO RESULT, the review is not complete" "${CALLS}|${VERDICT}"
+    assert_contains "codex $1: says why" "$OUT" "$3"
+}
+expect_codex exec 1 "the client used a tool: exec"
+expect_codex started 1 "the client used a tool: exec"
+expect_codex patch 1 "the client used a tool: file_change"
+expect_codex future 1 "the client used a tool: something_new"
+expect_codex event 1 "the client used a tool: unknown event tool.used"
+expect_codex reroute 1 "client reported: model rerouted: gpt-0-test -> gpt-0-mini"
+expect_codex failed 1 "client reported: budget exhausted"
+expect_codex signin 1 "client 'codex' failed (exit 1): Not logged in"
+expect_codex gap 2 "question Q8 is not answered"
+expect_codex gap 1 "question Q8 is not answered" 650
+codex gap-once
+assert_eq "codex: the second try gets only what is left of the tokens" "2|# Review: OK|True" \
+    "${CALLS}|${VERDICT}|$(q "$STUB/call-2" "'limit_tokens=8350,' in ' '.join(d['args'])")"
+codex new
+assert_contains "codex: a version that nobody checked is refused" "${RC}|${CALLS}|${OUT}" \
+    "1|0|cc_steps: client 'codex' has version 0.999.0, but only 0.180.0 was checked"
+
+mkdir -p "$T/codex-home"
+echo 'Always be kind.' > "$T/codex-home/AGENTS.md"
+codex good
+assert_contains "codex: says that personal instructions go into the prompt" "$OUT" "note: codex adds your personal AGENTS.md (16 bytes) to the prompt"
+assert_contains "codex: and records it" "$(q "$T/run/judge.json" "d['notes']")" "AGENTS.md"
+
+rm -f "$STUB"/call-*
+refused "codex without a token limit" "1|cc_steps: client 'codex' needs --max-tokens as its only limit" --client codex --model gpt-0-test --budget 1
+refused "claude without a price limit" "1|cc_steps: client 'claude' needs --budget as its only limit" --client claude --model claude-test-1 --max-tokens 5
+refused "codex model alias" "is not a full model id" --client codex --model latest --max-tokens 5
+assert_eq "refused: nothing was called" "0" "$(find "$STUB" -name 'call-*' | wc -l | tr -d ' ')"
 
 suite_end

@@ -6,6 +6,7 @@ Usage:
                       [--skip-measure]
   cc_steps.py step {scope,rules,gather,relate,measure,split} RUN_DIR
   cc_steps.py judge RUN_DIR --client claude --model ID --budget USD [--show]
+  cc_steps.py judge RUN_DIR --client codex --model ID --max-tokens N [--show]
   cc_steps.py finish RUN_DIR
 
 "collect" runs all steps into a new folder. "step" repeats one of them from the
@@ -18,7 +19,9 @@ The run folder holds copies of the code: keep it outside the project.
 Formats: docs/architecture/cc-agents-step-contracts.md
 
 "judge" COSTS TOKENS: it sends the packages to the AI client. With --show it only
-prints the command. The client gets no tools and no access to the project.
+prints the command. The client gets no access to the project, and an answer for
+which it used a tool is refused. "codex" works only when CC_REVIEW_CLIENTS in the
+project's cognitive-core.conf names it; no client ever replaces another one.
 "finish" checks the answers of the AI in the run folder and prints the report.
 
 Exit codes: 0 done (also with gaps, see "status"), 1 a step failed, 2 usage,
@@ -38,7 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # python3 -I leaves th
 # pylint: disable=wrong-import-position
 from cc_base import Json, Run, StepError, start  # noqa: E402
 from cc_collect import gather, relate, rules, scope, show_path, split  # noqa: E402
-from cc_judge import CLIENTS, Request, judge, prompt_for, schema  # noqa: E402
+from cc_judge import CLIENTS, Request, check_client, judge, prompt_for, schema  # noqa: E402
 from cc_measure import measure  # noqa: E402
 from cc_verify import finish  # noqa: E402
 
@@ -86,17 +89,25 @@ def collect(args: argparse.Namespace) -> None:
 
 def ask_ai(args: argparse.Namespace) -> None:
     run = Run(args.run)
+    in_tokens = CLIENTS[args.client].unit == "tokens"
+    budget, other = (args.max_tokens, args.budget) if in_tokens else (args.budget, args.max_tokens)
+    if budget is None or other is not None:
+        raise StepError(f"client '{args.client}' needs {'--max-tokens' if in_tokens else '--budget'} as its only limit")
+    check_client(run, args.client)
+    for note in CLIENTS[args.client].notes():
+        print(f"note: {note}")
     if args.show:
         questions = [q["id"] for q in run.settings["questions"]]
-        command = CLIENTS[args.client].command(Request("", schema(questions), args.model, args.budget, 0))
+        command = CLIENTS[args.client].command(Request("", schema(questions), args.model, budget, 0))
         print(shlex.join(command))
         for path in sorted(run.folder.glob("package-P*.json")):
             print(f"{path.stem}: {len(prompt_for(run.read(path.stem), questions).encode('utf-8', 'replace'))} bytes on stdin")
         return
-    result = judge(run, args.client, args.model, args.budget)
+    result = judge(run, args.client, args.model, budget)
     total = result["total"]
     print(f"JUDGE: {result['status']}, {len(result['calls'])} calls, {total['seconds']} s, "
-          f"{sum(total[k] for k in ('input', 'output', 'cache_read', 'cache_creation'))} tokens, {total['cost_usd']:.4f} USD")
+          f"{sum(total[k] for k in ('input', 'output', 'cache_read', 'cache_creation'))} tokens, "
+          + ("price not reported" if total["cost_usd"] is None else f"{total['cost_usd']:.4f} USD"))
     if result["status"] != "OK":
         print(show_path(result["reason"]))
 
@@ -118,7 +129,8 @@ def main() -> int:
     ask.add_argument("run", type=Path)
     ask.add_argument("--client", choices=list(CLIENTS), required=True)
     ask.add_argument("--model", required=True, help="full model id")
-    ask.add_argument("--budget", type=float, required=True, help="emergency stop in USD for the whole run")
+    ask.add_argument("--budget", type=float, help="claude: emergency stop in USD for the whole run")
+    ask.add_argument("--max-tokens", type=int, help="codex: emergency stop in tokens for the whole run")
     ask.add_argument("--show", action="store_true", help="print the command and call nothing")
     last = commands.add_parser("finish", help="check the answers and write the report")
     last.add_argument("run", type=Path)

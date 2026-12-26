@@ -199,7 +199,8 @@ Only JUDGE needs an AI, and it is text in, text out. The scripts collect everyth
 ```
 
 - The context names the client. Without a setting it is the one the project already uses.
-- `delegate.sh` already calls `codex`, `vibe` and `agy` without tools and with a limit. A connector for `claude` is missing.
+- Connectors exist for `claude` and, off until `CC_REVIEW_CLIENTS` names it, `codex` (#463). `codex` cannot run without any tool, so an answer for which it used one is refused.
+- `delegate.sh` calls `codex`, `vibe` and `agy` for other jobs, each with a limit.
 - No silent switch to another client: if the chosen one fails, JUDGE reports `NOT RUN`.
 - The report names the client and model that judged.
 - GATHER and RELATE must apply the deny list before they copy text into a package. Afterwards the path is gone, and a check by path no longer works.

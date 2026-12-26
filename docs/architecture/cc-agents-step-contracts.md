@@ -228,7 +228,19 @@ The package is split only when it is larger than the limit. A target that does n
 - `type` is `probe`, or `file` with a `path` and a `reason` when something is missing in the package.
 - `needs` names at most 5 files the AI would have to see. In version 1 they are only reported, to learn whether more rounds are worth it. `requests` belongs to PROBE and is not asked for yet.
 - Invalid form: one more try with the error message. A failed client, a used-up limit or an answer from another model is not repeated and gives `FAILED`.
-- The client runs without tools in an empty folder, without variables that can hold keys. `judge.json` records tokens, cost and time of every call.
+- The client runs in an empty folder, without variables that can hold keys. `judge.json` records tokens, cost and time of every call.
+- **Allowed clients:** `CC_REVIEW_CLIENTS="claude codex"` in the project's `cognitive-core.conf`. Without it only `claude` is allowed. No client ever replaces another one.
+
+| | `claude` | `codex` |
+|---|---|---|
+| Tools | none | cannot all be switched off, so any use of one gives `FAILED` |
+| Limit | `--budget` in USD | `--max-tokens` (new input and output); it reports no price |
+| Version | any | only 0.180.0, the one that was checked |
+| Added to the prompt | nothing | its own system text, and the user's personal `AGENTS.md` (named before the call and in `judge.json`) |
+
+`codex` 0.180.0 still offers these tools, although everything that can be switched off is off: `exec` (runs JavaScript without files or network of its own; from it `apply_patch`, `list_mcp_resources`, `list_mcp_resource_templates` and `read_mcp_resource`), `wait`, `list_agent_models` and the tools for other agents. The read-only sandbox lets none of them write, and MCP servers of the user are not loaded. With `--json` it reports every call, also an interrupted one. Everything in this stream that is not text counts as the use of a tool, also items that are unknown. A new version must be checked again before it is allowed (`CLIENTS` in `cc_judge.py`).
+
+The limit works between two answers of the client: a single answer can go over it.
 
 ### 8 PROBE (the AI writes the input, a script runs it)
 
