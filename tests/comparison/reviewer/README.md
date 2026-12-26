@@ -6,12 +6,15 @@ Test set for #460: `code-standards-reviewer` against `cc-reviewer`. Six real cha
 |---|---|
 | `prepare.sh <case> <new directory>` | builds a repository with the state before (`main`) and after the change (`change`) |
 | `cases/<case>/` | source commit, title and planted faults |
-| `verify-cases.sh` | shows that every planted fault is real, and what the closest existing tests report |
+| `verify-cases.sh` | shows that every planted fault of stage 1 is real, and what the closest existing tests report |
+| `verify-stage-2.sh [--details]` | the same for case-4 and case-5 |
 | `run-baseline.sh` | runs one review and records the result. **Costs tokens** |
 | `run-cc-reviewer.sh` | the same for `cc-reviewer`. **Costs tokens** |
 | `test-run-baseline.sh` | tests that script with a stand-in client, without AI |
 | `check-packages.sh` | checks without AI that the packages of `cc-reviewer` contain every line in `needed-stage-1.tsv` |
 | `EXPECTED.md` | the expected findings, written before the first review |
+| `EXPECTED-stage-2.md` | the same for case-4 and case-5. Replaces their part of `EXPECTED.md`, which was known to the author of the scripts |
+| `results/<stage>/comparison.md` | the scored results |
 
 The agent under test works only in the directory made by `prepare.sh`. That directory has two commits, no remote and none of the expected findings. A review that reads this folder or the original pull request does not count.
 

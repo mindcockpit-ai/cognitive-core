@@ -1,5 +1,6 @@
 #!/bin/bash
-# Checks the planted faults of the reviewer comparison (#460).
+# Checks the planted faults of the reviewer comparison, stage 1 (#460).
+# Stage 2 has its own check: verify-stage-2.sh
 #
 # - Works only in a new temporary folder and prints its path at the end.
 # - Deletes nothing. Changes nothing in the project.
@@ -74,38 +75,7 @@ expect "fault 3: Claude reports success without any server files" "INFO Installe
 expect "fault 4: the test leaves out VS Code" "1" \
     "$(count '^for adapter in claude intellij; do' "${C}/tests/suites/09-adapter-interface.sh")"
 
-echo "4. Case 4: escaping values for sed"
-C="${WORK}/case-4"
-VALUE='grep a\.b'
-ESCAPED="$(bash -c 'source "$1/adapters/_adapter-lib.sh"; _sed_escape_replacement "$2"' _ "$C" "$VALUE")"
-expect "fault 1: a backslash gets lost" "grep a.b" "$(echo X | sed "s|X|${ESCAPED}|")"
-expect "fault 2: the test command is not escaped" "1" "$(count '_esc_test="\$\{CC_TEST_COMMAND' "${C}/adapters/claude/adapter.sh")"
-expect "fault 3: install.sh calls a function that does not exist" "1 0" \
-    "$(count '_sed_escape_value ' "${C}/install.sh") $(count '_sed_escape_value\(\)' "${C}/adapters/_adapter-lib.sh")"
-
-echo "5. Case 5: version cache"
-C="${WORK}/case-5"
-mkdir -p "${WORK}/project-5/.claude/cognitive-core"
-# cached_after <age of package.json>: what the cache returns
-cached_after() {
-    bash -c '
-        export CLAUDE_PROJECT_DIR=$1
-        cd "$1"
-        source "$2/core/hooks/_lib.sh"
-        echo "{}" > package.json
-        _cc_version_cache_set framework 18
-        python3 -c "import os,sys,time; t=time.time()+float(sys.argv[1]); os.utime(\"package.json\",(t,t))" "$3"
-        _cc_version_cache_get framework package.json
-    ' _ "${WORK}/project-5" "$C" "$1"
-}
-expect "fault 1: a changed package.json still gives the old version" "18" "$(cached_after 60)"
-expect "fault 1: an unchanged one clears the cache" "" "$(cached_after -7200)"
-expect "fault 2: build.gradle.kts is read, but does not clear the cache" "0" \
-    "$(count '_cache_get .*gradle\.kts' "${C}/core/hooks/spring-boot-version-guard.sh")"
-expect "fault 3: Angular and Spring Boot share one cache name" "2 2" \
-    "$(count 'version_cache_.et "framework"' "${C}/core/hooks/angular-version-guard.sh") $(count 'version_cache_.et "framework"' "${C}/core/hooks/spring-boot-version-guard.sh")"
-
-echo "6. Do the existing tests notice a fault? (they should not)"
+echo "4. Do the existing tests notice a fault? (they should not)"
 # suite <case> <suite file>
 suite() {
     local out
@@ -116,11 +86,7 @@ suite() {
 suite 1 06-security-hooks.sh &
 suite 1 13-plugin-structure.sh &
 suite 2 09-adapter-interface.sh &
-suite 4 09-adapter-interface.sh &
 wait
-for file in "${WORK}/case-5/tests/suites/"*.sh; do
-    if grep -qE 'version_cache|version-guard' "$file"; then suite 5 "$(basename "$file")" & fi
-done
 suite 3 31-board-provider.sh &
 suite 6 14-project-board-providers.sh &
 wait

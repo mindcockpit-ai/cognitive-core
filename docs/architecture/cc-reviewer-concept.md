@@ -252,7 +252,9 @@ Token counts are recorded beside the cost. If only the cost limit is missed, the
 
 **Result of stage 1:** `cc-reviewer` found the same 8 of 8 planted faults with 60,000 tokens, calculated cost $0.31 and 5.4 minutes, without a false alarm. All limits are kept. It missed one correct finding of the current agent. The cases were known while the scripts were written, so stage 2 decides. Details: `tests/comparison/reviewer/results/stage-1/comparison.md`.
 
-**Order of the build**, with a stop after each part: 1 collect (done), 2 MEASURE (done, without a layer check), 3 VERIFY and REPORT with handwritten answers (done), 4 one JUDGE round and the comparison (done), 5 PROBE and file requests if part 4 shows the need, 6 stage 2, then `codex`.
+**Result of stage 2:** on two harder cases with unknown faults and one clean case, `cc-reviewer` found 9 of 9 planted faults, the current agent 8 of 9. It used 57,000 instead of 853,000 tokens, calculated cost $0.30 instead of $0.81, and 5 instead of 39 minutes, without a false alarm. All limits are kept. One run per case, all from this repository. Details: `tests/comparison/reviewer/results/stage-2/comparison.md`.
+
+**Order of the build**, with a stop after each part: 1 collect (done), 2 MEASURE (done, without a layer check), 3 VERIFY and REPORT with handwritten answers (done), 4 one JUDGE round and the comparison (done), 5 PROBE and file requests (not needed so far), 6 stage 2 (done), then `codex`.
 
 **Stage 2 stays independent:** cases 4 and 5 are made harder by someone who does not build the scripts, and stay unknown until the scripts are frozen.
 
@@ -266,9 +268,9 @@ Decided:
 
 Known limits of MEASURE, decided:
 
-- **Matching tests only.** A fault that shows only in a test without a visible link is missed. This stays, the full test run before a commit covers it. Stage 2 shows whether an important test is left out.
+- **Matching tests only.** A fault that shows only in a test without a visible link is missed. This stays, the full test run before a commit covers it. In stage 2 one test that reports a planted fault was left out. The fault was found by reading.
 - **Installed packages** in the project folder (`node_modules`, virtual environments) are missing in the throwaway copies. To be solved after the comparison and before any installation in another project.
-- **No script for the layer check.** JUDGE looks at it (Q3). Decided after the comparison; one of the harder stage 2 cases should contain such a fault.
+- **No script for the layer check.** JUDGE looks at it (Q3). Stage 2 contained one such fault and JUDGE found it, so there is no need for a script so far.
 
 Open:
 
