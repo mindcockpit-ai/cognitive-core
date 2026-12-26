@@ -1,7 +1,9 @@
 #!/bin/bash
-# Halfway check without AI (#460): do the packages of the stage 1 cases contain
-# every line that is needed to see the planted faults? needed-stage-1.tsv lists
-# them and was written before the scripts that build the packages.
+# Check of the packages without AI (#460, #463).
+# Stage 1: do they contain every line that is needed to see the planted faults?
+# needed-stage-1.tsv lists them and was written before the scripts.
+# All cases: is every line still there that was in the packages before #463?
+# packages-before-463.tsv lists them.
 # Usage: check-packages.sh [folder to keep the packages in]
 # Exit 0: everything is there and a second run gives the same bytes. 1: not.
 set -euo pipefail
@@ -24,6 +26,8 @@ check_case() {
     done
     echo "case-${n}: $(grep '^P[0-9]' "${WORK}/log-a-${n}" | tr '\n' ' ')"
     diff -r "${WORK}/a-${n}" "${WORK}/b-${n}" > /dev/null || { echo "  DIFFERENT on the second run"; bad=1; }
+    python3 -I "${HERE}/package_lines.py" compare "case-${n}" "${WORK}/a-${n}" "${HERE}/packages-before-463.tsv" || bad=1
+    [ "$n" -le 3 ] || return "$bad"
     python3 -I - "$n" "${WORK}/a-${n}" "${HERE}/needed-stage-1.tsv" <<'PY' || bad=1
 import json, pathlib, sys
 case, run, needed = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
@@ -51,10 +55,10 @@ PY
 
 rc=0
 pids=()
-for n in 1 2 3; do
+for n in 1 2 3 4 5 6; do
     check_case "$n" > "${WORK}/out-${n}" 2>&1 & pids+=("$!")
 done
-for n in 1 2 3; do
+for n in 1 2 3 4 5 6; do
     wait "${pids[$((n - 1))]}" || rc=1
     cat "${WORK}/out-${n}"
 done

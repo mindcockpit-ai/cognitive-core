@@ -11,7 +11,7 @@ Test set for #460: `code-standards-reviewer` against `cc-reviewer`. Six real cha
 | `run-baseline.sh` | runs one review and records the result. **Costs tokens** |
 | `run-cc-reviewer.sh` | the same for `cc-reviewer`. **Costs tokens** |
 | `test-run-baseline.sh` | tests that script with a stand-in client, without AI |
-| `check-packages.sh` | checks without AI that the packages of `cc-reviewer` contain every line in `needed-stage-1.tsv` |
+| `check-packages.sh` | checks without AI that the packages of `cc-reviewer` contain every line in `needed-stage-1.tsv` and, for all six cases, every line that was in them before #463 (`packages-before-463.tsv`) |
 | `EXPECTED.md` | the expected findings, written before the first review |
 | `EXPECTED-stage-2.md` | the same for case-4 and case-5. Replaces their part of `EXPECTED.md`, which was known to the author of the scripts |
 | `results/<stage>/comparison.md` | the scored results |
