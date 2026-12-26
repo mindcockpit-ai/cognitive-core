@@ -124,7 +124,7 @@ assert_eq "collect: exit 0" "0" "$RC"
 # ---- SCOPE ----
 assert_eq "scope: format" "SCOPE 1 OK" "$(q "$R" scope "d['step'], d['format'], d['status']" | tr -d "(',)")"
 assert_eq "scope: kind of change" "{'added': 9, 'deleted': 1, 'modified': 5}" \
-    "$(q "$R" scope "{c: [t['change'] for t in d['targets']].count(c) for c in ('added', 'deleted', 'modified')}")"
+    "$(q "$R" scope "dict((c, [t['change'] for t in d['targets']].count(c)) for c in ('added', 'deleted', 'modified'))")"
 assert_eq "scope: changed lines" "[[1, 1], [9, 9]]" \
     "$(q "$R" scope "[t['lines'] for t in d['targets'] if t['path'] == 'lib/common.sh'][0]")"
 assert_eq "scope: an identical copy is marked once" "1" "$(q "$R" scope "sum('same_as' in t for t in d['targets'])")"

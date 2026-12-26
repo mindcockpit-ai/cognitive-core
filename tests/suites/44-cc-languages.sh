@@ -92,7 +92,8 @@ assert_contains "unknown language: the package says that its units are not known
     "src/tool.zig: functions of this file type are not recognised"
 
 # ---- Hostile input ----
-RESULT="$(python3 -I - "$STEPS" 2>&1 <<'PY'
+# Not inside $( ): Bash 3.2 (macOS) reads the backtick in it as the start of a command
+python3 -I - "$STEPS" > "$T/hostile" 2>&1 << 'PY' || true
 import sys, time
 sys.path.insert(0, sys.argv[1])
 import cc_units
@@ -107,7 +108,7 @@ for language, text in [("js", "`${" * 5000), ("csharp", '$"{' * 5000), ("java", 
         bad.append(f"{language} {text[:8]!r}: {type(error).__name__}")
 print("; ".join(bad) or ("ok" if time.time() - start < 60 else "too slow"))
 PY
-)"
+RESULT="$(cat "$T/hostile")"
 assert_eq "hostile input: no crash, no endless search" "ok" "$RESULT"
 
 suite_end
