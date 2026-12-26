@@ -231,6 +231,8 @@ if [ "$JSON_MODE" = false ]; then
     TOTAL_PASS=0
     TOTAL_FAIL=0
     FAILED_SUITES=""
+    SUITE_LOG=$(mktemp)
+    trap 'rm -f "$SUITE_LOG"' EXIT
 
     for suite in "${SCRIPT_DIR}/suites/"*.sh; do
         if [ ! -f "$suite" ]; then
@@ -238,7 +240,11 @@ if [ "$JSON_MODE" = false ]; then
         fi
         suite_name=$(basename "$suite")
 
-        if bash "$suite"; then
+        # A suite that breaks off before its results is a failure, whatever its exit code is:
+        # Bash 3.2 (macOS) exits with 0 after a syntax error when the suite has an EXIT trap.
+        suite_exit=0
+        bash "$suite" 2>&1 | tee "$SUITE_LOG" || suite_exit=$?
+        if [ "$suite_exit" -eq 0 ] && grep -q 'Results:' "$SUITE_LOG"; then
             TOTAL_PASS=$((TOTAL_PASS + 1))
         else
             TOTAL_FAIL=$((TOTAL_FAIL + 1))
@@ -288,7 +294,11 @@ for suite in "${SCRIPT_DIR}/suites/"*.sh; do
     suite_output=$(bash "$suite" 2>&1) || suite_exit=$?
 
     # Parse the Results line: "Results: X passed, Y failed, Z skipped (of N)"
-    results_line=$(echo "$suite_output" | grep -oE '[0-9]+ passed, [0-9]+ failed, [0-9]+ skipped' || echo "0 passed, 0 failed, 0 skipped")
+    results_line=$(echo "$suite_output" | grep -oE '[0-9]+ passed, [0-9]+ failed, [0-9]+ skipped' || true)
+    if [ -z "$results_line" ]; then  # it broke off: a failure, whatever its exit code is
+        results_line="0 passed, 1 failed, 0 skipped"
+        suite_exit=1
+    fi
 
     s_passed=$(echo "$results_line" | grep -oE '^[0-9]+')
     s_failed=$(echo "$results_line" | sed 's/.*passed, //' | grep -oE '^[0-9]+')
