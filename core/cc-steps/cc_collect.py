@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from cc_base import (CONSTANTS, DENY_ALWAYS, DENY_BY_NAME, HIDDEN, MAX_FILE_BYTES, MAX_LINE_CHARS, MAX_TREE_BYTES,
-                     PRIVATE_KEY, SOURCE_SUFFIXES, WORD, Json, Run, Span, block_from, decode_path, defined_on,
+                     PRIVATE_KEY, SOURCE_SUFFIXES, WORD, Json, Run, Span, block_from, blocks, decode_path, defined_on,
                      definitions, denied_by, enclosing, git, git_diff, hide_secrets, is_test, kind_of, merge, rank, read_blobs,
                      read_tree, surrounding, visible, with_comment)
 
@@ -228,13 +228,18 @@ def gather(run: Run) -> Json:
         if "new" in clean:
             for span in merge(surrounding(clean["new"], c, kind, limits) for c in changed):
                 around = [enclosing(clean["new"], c, kind) for c in changed if span[0] <= c[0] <= span[1]]
-                cut = next((a for a in around if a and (a[1] < span[0] or a[2] > span[1])), None)
-                add(target, "new", span, clean["new"], **({"part_of": list(cut)} if cut else {}))
+                cut = next((a for a in around if a and (a.first < span[0] or a.last > span[1])), None)
+                more: Json = {"part_of": [cut.name, cut.first, cut.last]} if cut else {}
+                unsure = [a.name for a in around if a and not a.sure]
+                add(target, "new", span, clean["new"], **more, **({"guessed": sorted(set(unsure))} if unsure else {}))
         if "old" in clean:
             for old, count, new, added in target["hunks"]:
                 if count:  # "at" is the new line before which the removed lines stood
                     add(target, "old", (old, old + count - 1), clean["old"], at=new if added else new + 1)
     gaps = [f"{w['path']} withheld: {w['reason']}" for w in withheld]
+    seen = {m["path"] for m in material}
+    gaps += [f"{t['path']}: functions of this file type are not recognised, only lines around the change are shown"
+             for t in targets if t["path"] in seen and t["kind"] in ("code", "other", "jsp")]
     return run.write("material", "GATHER", gaps, material=material, withheld=withheld, hidden=hidden)
 
 
@@ -472,6 +477,23 @@ class Relations:
                 elif shell and number in numbers and "_" in name and name not in self.assigned(source):
                     self.add("undefined", target, name, source, number)
 
+    def markup(self, target: Json) -> None:
+        """Rules and components that changed HTML lines name."""
+        if target["kind"] not in ("html", "jsp"):
+            return
+        for _, line in self.changed_lines(target):
+            names = ["#" + x for x in re.findall(r"\bid\s*=\s*[\"']([\w-]+)", line)]
+            names += ["." + x for group in re.findall(r"\bclass\s*=\s*[\"']([\w\s-]+)", line) for x in group.split()]
+            for name in dict.fromkeys(names):
+                for source, at in self.functions.get(name, [])[:3]:
+                    if at in self.shown.get(source.path, set()):
+                        continue
+                    self.add("definition", target, name, source, at, min(block_from(source.lines, at, source.kind), at + 40))
+            for name in dict.fromkeys(re.findall(r"<([a-z][a-z0-9]*-[\w-]+)", line)):
+                for source, at in self.uses(name):
+                    if source.kind == "js" and "selector" in source.lines[at - 1] and at not in self.shown.get(source.path, set()):
+                        self.add("definition", target, name, source, at, min(len(source.lines), at + 8))
+
     @staticmethod
     def assigned(source: Source) -> Set[str]:
         return set(re.findall(r"\b([A-Za-z_]\w*)=", source.text))
@@ -483,12 +505,12 @@ class Relations:
             return
         # Removed lines stood between line h[2] and the next one
         places = [(h[2], h[2] + h[3] - 1) if h[3] else (h[2] + 1, h[2]) for h in target["hunks"]]
-        for name, at in definitions(source.text, source.kind, constants=False).items():
-            end = block_from(source.lines, at, source.kind)
+        for name, at, end, _ in blocks(source.text, source.kind):
             if len(name) < 4 or not any(first <= end and last >= at for first, last in places):
                 continue
             for user, line in self.uses(name):
                 if not (user.path == source.path and (at <= line <= end or line in self.shown.get(user.path, set()))) \
+                        and (user, line) not in self.functions.get(name, []) \
                         and defined_on(user.lines[line - 1], user.kind) != name and user.kind != "document" \
                         and not COMMENT.match(user.lines[line - 1]):
                     self.add("caller", target, name, user, line)
@@ -536,6 +558,7 @@ def relate(run: Run) -> Json:
             found.not_listed(target, copy["path"])  # each copy has its own neighbours
         found.same_file(target)
         found.calls(target)
+        found.markup(target)
         found.callers(target)
         found.tests_and_documents(target)
     links, cut = found.result()
@@ -579,7 +602,8 @@ def show_target(target: Json, targets: List[Json], material: List[Json], hidden:
     for block in [m for m in material if m["side"] == "new"]:
         whole = block.get("part_of")
         out.append(f"[{block['id']}] lines {block['from']} to {block['to']}"
-                   + (f", only a part of {show_path(whole[0])} (lines {whole[1]} to {whole[2]})" if whole else "") + "\n")
+                   + (f", only a part of {show_path(whole[0])} (lines {whole[1]} to {whole[2]})" if whole else "")
+                   + (f", the end of {', '.join(map(show_path, block['guessed']))} is guessed" if block.get("guessed") else "") + "\n")
         lines = numbered(block["text"], block["from"], lambda n: "+" if n in changed else " ").splitlines(True) \
             if block["text"] else []
         for number in range(block["from"], block["to"] + 2):

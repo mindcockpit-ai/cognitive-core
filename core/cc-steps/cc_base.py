@@ -13,6 +13,8 @@ from itertools import repeat
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 
+from cc_units import KINDS, LANGUAGES, Unit, unit_around, units
+
 Json = Dict[str, Any]
 Span = Tuple[int, int]
 
@@ -52,7 +54,7 @@ DENY_BY_NAME = """
 SOURCE_SUFFIXES = {
     ".sh", ".bash", ".zsh", ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".kt",
     ".go", ".rs", ".rb", ".php", ".pl", ".pm", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".swift",
-    ".scala", ".sql", ".vue", ".html", ".css", ".scss", ".md", ".rst", ".adoc",
+    ".scala", ".sql", ".vue", ".html", ".htm", ".css", ".scss", ".jsp", ".t", ".md", ".rst", ".adoc",
 }
 
 # The first line of a key alone is an example or a pattern; a key also has its data
@@ -224,7 +226,7 @@ def kind_of(path: str, text: str = "") -> str:
         return "document"
     if suffix in (".json", ".yml", ".yaml", ".toml", ".ini", ".conf", ".xml", ".cfg", ".properties", ".tmpl"):
         return "config"
-    return "code" if suffix in SOURCE_SUFFIXES else "other"
+    return LANGUAGES.get(suffix) or ("code" if suffix in SOURCE_SUFFIXES else "other")
 
 
 def is_test(path: str) -> bool:
@@ -263,8 +265,11 @@ def defined_on(line: str, kind: str) -> Optional[str]:
 
 def definitions(text: str, kind: str, constants: bool = True) -> Dict[str, int]:
     found: Dict[str, int] = {}
+    for unit in units(text, kind) if kind in KINDS else ():
+        found.setdefault(unit.name, unit.first)
+    real = python_blocks(text) if kind == "python" else {}  # without code that only stands in a text
     for number, line in enumerate(text.split("\n"), 1):
-        name = defined_on(line, kind)
+        name = defined_on(line, kind) if not real or number in real else None
         if name is None and constants and kind != "document":
             match = CONSTANTS.match(line)
             name = match.group(1) if match else None
@@ -346,8 +351,18 @@ def python_blocks(text: str) -> Dict[int, int]:
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
 
 
+def blocks(text: str, kind: str) -> List[Unit]:
+    """Name, first and last line of everything that has a name and a block."""
+    if kind in KINDS:
+        return list(units(text, kind))
+    lines = text.split("\n")
+    return [Unit(name, at, block_from(lines, at, kind), True) for name, at in definitions(text, kind, constants=False).items()]
+
+
 def block_from(lines: List[str], start: int, kind: str) -> int:
     """Last line of the block that begins on line `start` (both counted from 1)."""
+    if kind in KINDS:
+        return next((u.last for u in units("\n".join(lines), kind) if u.first == start), start)
     if kind == "python":
         end = python_blocks("\n".join(lines)).get(start)
         if end:
@@ -357,13 +372,14 @@ def block_from(lines: List[str], start: int, kind: str) -> int:
         return start
     # A shell function goes on to its bracket, also when its body is not indented
     inner = r"\s*[^}\s]" if kind == "shell" and re.search(r"\{\s*(#.*)?$", lines[start - 1]) else r"\s*[{)]"
+    subshell = kind == "shell" and re.search(r"\)\s*\(\s*(#.*)?$", lines[start - 1])
     # Without the knowledge of quotes, or when the quotes do not add up: indentation alone
     for in_text in ([shell_text(lines, start)] if kind == "shell" else []) + [repeat(False)]:
         for number, inside in zip(range(start, len(lines) + 1), in_text):
             line = lines[number - 1]
             if number > start and not inside and line.strip() and indent(line) <= level \
-                    and not re.match(inner, line):
-                return number if re.match(r"\s*(\}|end\b)", line) else number - 1
+                    and (subshell or not re.match(inner, line)):
+                return number if re.match(r"\s*(\}|end\b)" if not subshell else r"\s*\)", line) else number - 1
     return len(lines)
 
 
@@ -373,15 +389,18 @@ def with_comment(lines: List[str], start: int) -> int:
     return start
 
 
-def enclosing(lines: List[str], span: Span, kind: str) -> Optional[Tuple[str, int, int]]:
-    """Name, first and last line of the innermost function around the lines."""
+def enclosing(lines: List[str], span: Span, kind: str) -> Optional[Unit]:
+    """The innermost function, class or rule around the lines."""
     first, last = span
+    if kind in KINDS:
+        return unit_around("\n".join(lines), kind, first, last)
+    real = python_blocks("\n".join(lines)) if kind == "python" else {}
     for start in range(min(first, len(lines)), 0, -1):
-        name = defined_on(lines[start - 1], kind)
+        name = defined_on(lines[start - 1], kind) if not real or start in real else None
         if name:
             end = block_from(lines, start, kind)
             if end >= last:
-                return name, start, end
+                return Unit(name, start, end, True)
     return None
 
 

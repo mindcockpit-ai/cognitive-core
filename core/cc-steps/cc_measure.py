@@ -24,8 +24,8 @@ from cc_collect import Relations
 
 LINT_SECONDS = 60
 # A lint command that names one of these but does not find it checks less than it should
-LINTERS = {"shellcheck": "shell", "ruff": "python", "flake8": "python", "pylint": "python", "eslint": "code",
-           "perlcritic": "code", "golangci-lint": "code", "checkstyle": "code"}
+LINTERS = {"shellcheck": "shell", "ruff": "python", "flake8": "python", "pylint": "python", "eslint": "js",
+           "perlcritic": "perl", "golangci-lint": "go", "checkstyle": "java"}
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 FAILURE = re.compile(r"(?i)\b(fail(ed|ure|ures)?|errors?|not ok|traceback|panic|expected|unbound variable|not found)\b")
 PASSED = re.compile(r"\bPASS(ED)?\b|\b0 (failed|failures|errors)\b")

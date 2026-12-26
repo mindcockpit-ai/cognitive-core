@@ -100,7 +100,7 @@ A rule is a list item below a heading with a word like "rules", "standards" or "
 
 - **Input:** `scope.json`, the repository, the deny list
 - **Output:** changed code and the function around it, with line numbers. Refused files are named, never copied.
-- A function longer than 150 lines (60 in tests) is shown in part, and the package says so (`part_of`). The end of a function is found with knowledge of quotes and here-documents in shell and with Python's own parser. Other languages use the indentation, so a text block that is not indented can end a function too early there.
+- A function longer than 150 lines (60 in tests) is shown in part, and the package says so (`part_of`). The end of a function is found with knowledge of quotes and here-documents in shell and with Python's own parser. All other supported languages use one scanner that knows texts and comments and pairs the brackets (`cc_units.py`). When something does not add up, the indentation decides, the package says "the end of ... is guessed" (`guessed`). For a file type without a scanner the lines around the change are shown, and the package says so.
 
 ```json
 {"step": "GATHER", "format": 1, "status": "OK",
