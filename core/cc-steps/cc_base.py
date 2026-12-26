@@ -1,14 +1,17 @@
 """Shared parts of the cc- steps: deny list, git access, files and the run folder (#460)."""
 from __future__ import annotations
 
+import ast
 import fnmatch
 import json
 import os
 import re
 import subprocess
 import unicodedata
+from functools import lru_cache
+from itertools import repeat
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 
 Json = Dict[str, Any]
 Span = Tuple[int, int]
@@ -274,15 +277,93 @@ def indent(line: str) -> int:
     return len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
 
 
-def block_from(lines: List[str], start: int) -> int:
+HEREDOC = re.compile(r"<<(-?)[ \t]*(\\?|['\"])([A-Za-z_]\w*)")
+
+
+def shell_text(lines: List[str], start: int) -> Iterator[bool]:
+    """For each line from `start` on: does it begin inside a quoted text or a here-document?"""
+    stack: List[List[Any]] = [["code", 0]]  # what we are in; "code" counts its open brackets
+    waiting: List[Tuple[bool, str]] = []    # here-documents that begin on the next line
+    for line in lines[start - 1:]:
+        if waiting:
+            yield True
+            tabs, word = waiting[0]
+            if (line.lstrip("\t") if tabs else line) == word:
+                waiting.pop(0)
+            continue
+        yield stack[-1][0] != "code"
+        i = 0
+        while i < len(line):
+            state, char, two = stack[-1][0], line[i], line[i:i + 2]
+            i += 1
+            if state == "'":
+                if char == "'":
+                    stack.pop()
+            elif char == "\\":
+                i += 1
+            elif state == "$'":
+                if char == "'":
+                    stack.pop()
+            elif two == "$(":
+                stack.append(["code", 0])
+                i += 1
+            elif char == '"':
+                if state == '"':
+                    stack.pop()
+                else:
+                    stack.append(['"'])
+            elif state == '"':
+                continue
+            elif char == "'" or two == "$'":
+                stack.append([two if two == "$'" else "'"])
+                i += two == "$'"
+            elif char == "#" and (i == 1 or line[i - 2] in " \t;(&|"):
+                break
+            elif two == "<<" and line[i:i + 2] == "<<":
+                i += 2
+            elif two == "<<":
+                match = HEREDOC.match(line, i - 1)
+                if match:
+                    waiting.append((bool(match.group(1)), match.group(3)))
+                    i = match.end() + (match.group(2) in ("'", '"'))
+            elif char == "(":
+                stack[-1][1] += 1
+            elif char == ")":
+                if stack[-1][1]:
+                    stack[-1][1] -= 1
+                elif len(stack) > 1:
+                    stack.pop()
+
+
+@lru_cache(maxsize=64)
+def python_blocks(text: str) -> Dict[int, int]:
+    """First and last line of every function and class, from Python's own parser."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return {}
+    return {n.lineno: n.end_lineno or n.lineno for n in ast.walk(tree)
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+
+
+def block_from(lines: List[str], start: int, kind: str) -> int:
     """Last line of the block that begins on line `start` (both counted from 1)."""
+    if kind == "python":
+        end = python_blocks("\n".join(lines)).get(start)
+        if end:
+            return end
     level = indent(lines[start - 1])
     if re.search(r"\}\s*;?\s*$", lines[start - 1]):
         return start
-    for number in range(start + 1, len(lines) + 1):
-        line = lines[number - 1]
-        if line.strip() and indent(line) <= level and not re.match(r"\s*[{)]", line):
-            return number if re.match(r"\s*(\}|end\b)", line) else number - 1
+    # A shell function goes on to its bracket, also when its body is not indented
+    inner = r"\s*[^}\s]" if kind == "shell" and re.search(r"\{\s*(#.*)?$", lines[start - 1]) else r"\s*[{)]"
+    # Without the knowledge of quotes, or when the quotes do not add up: indentation alone
+    for in_text in ([shell_text(lines, start)] if kind == "shell" else []) + [repeat(False)]:
+        for number, inside in zip(range(start, len(lines) + 1), in_text):
+            line = lines[number - 1]
+            if number > start and not inside and line.strip() and indent(line) <= level \
+                    and not re.match(inner, line):
+                return number if re.match(r"\s*(\}|end\b)", line) else number - 1
     return len(lines)
 
 
@@ -292,18 +373,27 @@ def with_comment(lines: List[str], start: int) -> int:
     return start
 
 
+def enclosing(lines: List[str], span: Span, kind: str) -> Optional[Tuple[str, int, int]]:
+    """Name, first and last line of the innermost function around the lines."""
+    first, last = span
+    for start in range(min(first, len(lines)), 0, -1):
+        name = defined_on(lines[start - 1], kind)
+        if name:
+            end = block_from(lines, start, kind)
+            if end >= last:
+                return name, start, end
+    return None
+
+
 def surrounding(lines: List[str], span: Span, kind: str, limits: Json) -> Span:
     """The function around the lines, or some lines before and after."""
     first, last = span
     near = (max(1, first - limits["context_lines"]), min(len(lines), last + limits["context_lines"]))
-    for start in range(min(first, len(lines)), 0, -1):
-        if defined_on(lines[start - 1], kind):
-            end = block_from(lines, start)
-            start = with_comment(lines, start)
-            if end >= last and end - start < limits["block_lines"]:
-                return min(near[0], start), max(near[1], end)
-            if end >= last:
-                break
+    around = enclosing(lines, span, kind)
+    if around:
+        start = with_comment(lines, around[1])
+        if around[2] - start < limits["block_lines"]:
+            return min(near[0], start), max(near[1], around[2])
     return near
 
 

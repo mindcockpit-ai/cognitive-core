@@ -100,6 +100,7 @@ A rule is a list item below a heading with a word like "rules", "standards" or "
 
 - **Input:** `scope.json`, the repository, the deny list
 - **Output:** changed code and the function around it, with line numbers. Refused files are named, never copied.
+- A function longer than 150 lines (60 in tests) is shown in part, and the package says so (`part_of`). The end of a function is found with knowledge of quotes and here-documents in shell and with Python's own parser. Other languages use the indentation, so a text block that is not indented can end a function too early there.
 
 ```json
 {"step": "GATHER", "format": 1, "status": "OK",
@@ -143,7 +144,7 @@ The exception exists because a script that handles secrets usually has "secret" 
 | `still_used` | a removed or renamed name or file that is still used |
 | `not_listed` | a list that names three or more neighbours of a new file, but not the new file |
 | `same_file` | unchanged lines of the same file with a path or constant from the change |
-| `definition` | functions that the changed code calls |
+| `definition` | functions that the changed code calls, at most 40 lines; a cut is said (`ends_at`) |
 | `caller` | other places that use a changed function |
 | `test`, `document` | tests and documents that name the changed file |
 

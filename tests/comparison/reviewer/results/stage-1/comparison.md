@@ -32,7 +32,7 @@ One run per case, model `claude-sonnet-5-6`, client 2.1.358, same computer. Scor
 | case-3: a stale project ID gives no hint | yes | **no** |
 | case-3: recipes compare column names, not `status_key` | yes | yes, move recipe only |
 
-**Why the finding about the stale project ID was missed:** RELATE cut the function `_gh_item` too early. It took a `}` in a query text inside the function for the end of the function and did not report the cut. The part that compares the project ID was therefore not in the package. This is a fault in the script, not in the judgement.
+**Why the finding about the stale project ID was missed:** RELATE cut the function `_gh_item` too early. It took a `}` in a query text inside the function for the end of the function and did not report the cut. The part that compares the project ID was therefore not in the package. This is a fault in the script, not in the judgement. It was repaired after this comparison. The results above are from before the repair, no review was repeated.
 
 ## What the result does not show
 

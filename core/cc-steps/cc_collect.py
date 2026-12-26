@@ -7,7 +7,7 @@ from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Se
 
 from cc_base import (CONSTANTS, DENY_ALWAYS, DENY_BY_NAME, HIDDEN, MAX_FILE_BYTES, MAX_LINE_CHARS, MAX_TREE_BYTES,
                      PRIVATE_KEY, SOURCE_SUFFIXES, WORD, Json, Run, Span, block_from, decode_path, defined_on,
-                     definitions, denied_by, git, git_diff, hide_secrets, is_test, kind_of, merge, rank, read_blobs,
+                     definitions, denied_by, enclosing, git, git_diff, hide_secrets, is_test, kind_of, merge, rank, read_blobs,
                      read_tree, surrounding, visible, with_comment)
 
 # ---- 1 SCOPE ----
@@ -223,9 +223,13 @@ def gather(run: Run) -> Json:
                 hidden.append({"target": target["id"], "side": side, "lines": numbers})
         kind = kind_of(target["path"], next(iter(sides.values())) or "")
         changed = [(h[2] if h[3] else max(1, h[2]), h[2] + max(h[3], 1) - 1) for h in target["hunks"]]
+        # A long test function is a list of cases: one changed case does not need all others
+        limits = {**run.limits, "block_lines": run.limits["test_block_lines"]} if is_test(target["path"]) else run.limits
         if "new" in clean:
-            for span in merge(surrounding(clean["new"], c, kind, run.limits) for c in changed):
-                add(target, "new", span, clean["new"])
+            for span in merge(surrounding(clean["new"], c, kind, limits) for c in changed):
+                around = [enclosing(clean["new"], c, kind) for c in changed if span[0] <= c[0] <= span[1]]
+                cut = next((a for a in around if a and (a[1] < span[0] or a[2] > span[1])), None)
+                add(target, "new", span, clean["new"], **({"part_of": list(cut)} if cut else {}))
         if "old" in clean:
             for old, count, new, added in target["hunks"]:
                 if count:  # "at" is the new line before which the removed lines stood
@@ -319,7 +323,7 @@ class Relations:
         return sources
 
     def add(self, kind: str, target: Json, name: str, source: Source, first: int, last: Optional[int] = None,
-            choices: int = 1) -> None:
+            choices: int = 1, end: int = 0) -> None:
         last = last or first
         width = 300 if kind in ("test", "document") else MAX_LINE_CHARS
         text = "".join(visible(x[:width]) + (" [cut]" if len(x) > width else "") + "\n"
@@ -334,6 +338,8 @@ class Relations:
             link["also_in"] = len(source.copies)
         if choices > 1:
             link["choices"] = choices
+        if end > last:
+            link["ends_at"] = end
         self.links[kind].append(link)
 
     def changed_lines(self, target: Json) -> List[Tuple[int, str]]:
@@ -460,8 +466,9 @@ class Relations:
                     if at in self.shown.get(definer.path, set()) or len(name) < 4:
                         continue
                     first = with_comment(definer.lines, at)
-                    self.add("definition", target, name, definer, max(first, at - 8),
-                             min(block_from(definer.lines, at), at + 40), choices=len(here))
+                    end = block_from(definer.lines, at, definer.kind)
+                    self.add("definition", target, name, definer, max(first, at - 8), min(end, at + 40),
+                             choices=len(here), end=end)
                 elif shell and number in numbers and "_" in name and name not in self.assigned(source):
                     self.add("undefined", target, name, source, number)
 
@@ -477,7 +484,7 @@ class Relations:
         # Removed lines stood between line h[2] and the next one
         places = [(h[2], h[2] + h[3] - 1) if h[3] else (h[2] + 1, h[2]) for h in target["hunks"]]
         for name, at in definitions(source.text, source.kind, constants=False).items():
-            end = block_from(source.lines, at)
+            end = block_from(source.lines, at, source.kind)
             if len(name) < 4 or not any(first <= end and last >= at for first, last in places):
                 continue
             for user, line in self.uses(name):
@@ -570,7 +577,9 @@ def show_target(target: Json, targets: List[Json], material: List[Json], hidden:
     changed = {n for first, last in target["lines"] for n in range(first, last + 1)}
     removed = [m for m in material if m["side"] == "old"]
     for block in [m for m in material if m["side"] == "new"]:
-        out.append(f"[{block['id']}] lines {block['from']} to {block['to']}\n")
+        whole = block.get("part_of")
+        out.append(f"[{block['id']}] lines {block['from']} to {block['to']}"
+                   + (f", only a part of {show_path(whole[0])} (lines {whole[1]} to {whole[2]})" if whole else "") + "\n")
         lines = numbered(block["text"], block["from"], lambda n: "+" if n in changed else " ").splitlines(True) \
             if block["text"] else []
         for number in range(block["from"], block["to"] + 2):
@@ -595,6 +604,7 @@ def show_links(links: List[Json]) -> str:
         for link in group:
             more = f" (and {link['also_in']} copies)" if link.get("also_in") else ""
             more += f" (one of {link['choices']} definitions with this name)" if link.get("choices") else ""
+            more += f", cut, goes on to line {link['ends_at']}" if link.get("ends_at") else ""
             out.append(f"[{link['id']}] {link['target']}, {show_path(link['name'])}: {show_path(link['path'])}{more}\n"
                        + numbered(link["text"], link["line"], lambda n: " "))
     return "".join(out)

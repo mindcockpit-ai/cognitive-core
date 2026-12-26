@@ -228,6 +228,62 @@ limited '{"links_per_rule": 1}'
 collect "$P" "$T/few" "$T/profile.json"
 assert_contains "limit: links left out are counted" "$OUT" "2 more of kind still_used left out"
 
+# ---- Where a function ends ----
+E="$T/ends"
+new_repo "$E"
+cat > "$E/lib.sh" << 'EOF'
+with_query() {
+    data=$(run -f query='query($n: Int!) {
+  item(number: $n) { id }
+}') || return 1
+    echo "END_QUERY $data"
+}
+with_heredoc() {
+    cat << INNER
+it's one "quote
+}
+INNER
+    echo END_HEREDOC
+}
+with_nested() {
+    echo "a $(printf '%s' "b" | sed 's/"//')
+}
+END_NESTED"
+}
+not_indented() {
+echo one
+echo END_FLAT
+}
+after_all() { echo AFTER; }
+EOF
+printf 'def with_text(x):\n    y = """\nnot indented\n"""\n    return y + "END_PYTHON"\n\n\nAFTER_PYTHON = 1\n' > "$E/text.py"
+{ echo 'long_one() {'; seq -f '    echo %g' 1 60; echo '}'; } > "$E/long.sh"
+{ echo 'huge_one() {'; seq -f '    echo %g' 1 200; echo '}'; } > "$E/huge.sh"
+mkdir "$E/tests"
+{ echo 'many_cases() {'; seq -f '    check %g' 1 100; echo '}'; } > "$E/tests/test-all.sh"
+echo 'echo start' > "$E/use.sh"
+echo 'print(1)' > "$E/use.py"
+save "$E" before
+git -C "$E" checkout -q -b change
+printf 'with_query\nwith_heredoc\nwith_nested\nnot_indented\nlong_one\n' >> "$E/use.sh"
+echo 'print(with_text(1))' >> "$E/use.py"
+sed -i.bak 's/echo 100$/echo hundred/' "$E/huge.sh"
+sed -i.bak 's/check 50$/check fifty/' "$E/tests/test-all.sh"
+rm "$E/huge.sh.bak" "$E/tests/test-all.sh.bak"
+save "$E" change
+collect "$E" "$T/run-ends"
+last_line() { q "$T/run-ends" related "[x['text'].rstrip().split(chr(10))[-2:] for x in d['links'] if x['kind'] == 'definition' and x['name'] == '$1']"; }
+assert_eq "end: a bracket in a quoted query is not the end" "[['    echo \"END_QUERY \$data\"', '}']]" "$(last_line with_query)"
+assert_eq "end: nor one in a here-document" "[['    echo END_HEREDOC', '}']]" "$(last_line with_heredoc)"
+assert_eq "end: nor one after quotes inside quotes" "[['END_NESTED\"', '}']]" "$(last_line with_nested)"
+assert_eq "end: a body without indentation" "[['echo END_FLAT', '}']]" "$(last_line not_indented)"
+assert_eq "end: a Python text without indentation" "[['\"\"\"', '    return y + \"END_PYTHON\"']]" "$(last_line with_text)"
+text="$(q "$T/run-ends" package-P1 "d['text']")"
+assert_contains "end: a function that is cut says so" "$text" "long_one: long.sh, cut, goes on to line 62"
+assert_contains "end: a change inside a function too long to show says so" "$text" "lines 93 to 109, only a part of huge_one (lines 1 to 202)"
+assert_contains "end: a long test function is shown in part" "$text" "lines 43 to 59, only a part of many_cases (lines 1 to 102)"
+assert_not_contains "end: complete functions are not called cut" "$(grep 'with_query: ' <<< "$text")" "cut"
+
 # ---- Failures ----
 collect "$P" "$P/run"
 assert_eq "failure: run folder inside the project" "1|cc_steps: the run folder must be outside the project" "${RC}|${OUT}"
