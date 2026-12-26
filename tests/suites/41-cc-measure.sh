@@ -142,7 +142,7 @@ from cc_measure import plan
 tree = dict.fromkeys(["tests/test_a.py", "tests/helper.py", "src/a.test.ts", "t/a.t", "run.sh", "x/all.sh"])
 texts = {"run.sh": "#!/bin/bash\nmake test\n"}
 for command in ("pytest -x --tb=short", "python3 -m pytest", "npx vitest run", "prove -l t/", "go test ./...",
-                "./mvnw test 2>/dev/null || echo no-tests", "bash run.sh"):
+                "bash run.sh"):
     print(command, "->", *plan(command, tree, texts))
 EOF
 assert_eq "plan: pytest, vitest and prove run single files, the rest runs completely" \
@@ -150,9 +150,8 @@ assert_eq "plan: pytest, vitest and prove run single files, the rest runs comple
 python3 -m pytest -> ['python3', '-m', 'pytest'] ['tests/test_a.py']
 npx vitest run -> ['npx', 'vitest', 'run'] ['src/a.test.ts']
 prove -l t/ -> ['prove', '-l'] ['t/a.t']
-go test ./... -> ['bash', '-c', 'go test ./...'] []
-./mvnw test 2>/dev/null || echo no-tests -> ['bash', '-c', './mvnw test 2>/dev/null || echo no-tests'] []
-bash run.sh -> ['bash', '-c', 'bash run.sh'] []" "$(cat "$T/plans")"
+go test ./... -> ['bash', '-e', '-o', 'pipefail', '-c', 'go test ./...'] []
+bash run.sh -> ['bash', '-e', '-o', 'pipefail', '-c', 'bash run.sh'] []" "$(cat "$T/plans")"
 
 # ---- Nothing configured, or nothing that can be read ----
 git -C "$P" checkout -q change
@@ -161,13 +160,14 @@ save "$P" "no conf"
 profile '{}'
 collect "$P" "$T/run-none"
 assert_eq "no commands: NOT_RUN with a reason" "[('NOT_RUN', 'no lint command is configured'), ('NOT_RUN', 'no test command is configured')]" \
-    "$(q "$T/run-none" "[(x['status'], x['reason']) for x in d['results']]")"
+    "$(q "$T/run-none" "[(x['status'], x['reason'].split('. ')[0]) for x in d['results']]")"
+assert_contains "no commands: the files are named" "$(q "$T/run-none" "d['results'][0]['reason']")" "src/price.sh"
 # shellcheck disable=SC2016  # the text goes into the conf as it is
 printf 'CC_LINT_COMMAND="$(touch %s) lint"\nCC_TEST_COMMAND="no-such-program"\n' "$T/conf-was-run" > "$P/cognitive-core.conf"
 save "$P" "strange conf"
 collect "$P" "$T/run-strange"
 assert_contains "strange lint command: NOT_RUN" "$(q "$T/run-strange" "d['results'][0]['status'] + d['results'][0]['reason']")" "NOT_RUNCC_LINT_COMMAND in cognitive-core.conf cannot be read safely"
 assert_eq "strange lint command: never run" "no" "$([ -e "$T/conf-was-run" ] && echo yes || echo no)"
-assert_eq "missing test program: NOT_RUN" "('NOT_RUN', 'command not found')" "$(q "$T/run-strange" "(d['results'][1]['status'], d['results'][1]['reason'])")"
+assert_eq "missing test program: NOT_RUN" "('NOT_RUN', 'no-such-program is not installed')" "$(q "$T/run-strange" "(d['results'][1]['status'], d['results'][1]['reason'])")"
 
 suite_end

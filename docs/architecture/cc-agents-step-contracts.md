@@ -154,10 +154,14 @@ Limits: 10 places per kind and 15 KB together. `cut` counts what was left out. L
 
 - **Input:** `scope.json`, the commands from the context
 - **Output:** one result per tool. A missing tool is `NOT_RUN`, never "clean". This includes a lint command that falls back to a weaker check.
-- **Lint:** the changed files. Messages that are also on main are only counted.
+- **Which commands (`cc_commands.py`):** those of the project's `cognitive-core.conf` for the file types in `CC_LINT_EXTENSIONS`. For other changed files the language pack, chosen by the file type and the nearest project file (`package.json`, `pom.xml`, `go.mod` ...); it runs in that folder. A file without a clear command is `NOT_RUN` with its name and the reason.
+- **One command out of `a || b || echo ...`:** the first one whose program and project file exist, without `2>/dev/null` and without the `echo`. So a failure is seen.
+- **Lint:** the changed files. Messages that are also on main are only counted. When a run fails and has no new line, this is said and the first known lines are shown.
 - **Tests:** only the matching ones: changed, naming a changed file, or named like its folder. At most 6, 4 at a time, 5 minutes each and 6 minutes together. The others are `NOT_RUN`.
 - **Only tests that the project's own test command would run** are started, never any other script in the test folder. When the command cannot run a single test, the complete command runs within the time limit.
-- **Copies:** every test gets its own throwaway copy and temporary folder. Files that git does not know, such as installed packages in the project folder, are missing there.
+- **Copies:** every test gets its own throwaway copy and temporary folder. Installed packages (`node_modules`, Python environments) are copied into it, never linked, up to 2 GB (`cc_copies.py`). Other files that git does not know are missing there. Nothing is installed, `npx` runs offline.
+- **A Python environment that points back to the project folder** (an editable installation) is `NOT_RUN`: it would test the wrong code.
+- **No test executed** is `NOT_RUN`, also with exit code 0. When the output does not say that a test ran, the result is `PARTIAL`.
 - `exit` is the exit code, `reason` says what it means:
 
 | After a failure | `reason` |

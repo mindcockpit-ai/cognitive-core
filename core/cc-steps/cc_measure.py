@@ -10,81 +10,46 @@ import os
 import re
 import shlex
 import shutil
-import signal
-import subprocess
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Set
 
-from cc_base import (PRIVATE_ENV, PRIVATE_KEY, Json, Run, StepError, conf_value, git, hide_secrets, is_test, kind_of,
-                     read_blobs, read_tree)
+from cc_base import Json, Run, StepError, is_test, kind_of, read_blobs, read_tree
 from cc_collect import Relations
+from cc_commands import MARKS, Check, Choice, by_folder, choose_commands, nearest, pick
+from cc_copies import Copies, Done
 
 LINT_SECONDS = 60
 # A lint command that names one of these but does not find it checks less than it should
 LINTERS = {"shellcheck": "shell", "ruff": "python", "flake8": "python", "pylint": "python", "eslint": "js",
            "perlcritic": "perl", "golangci-lint": "go", "checkstyle": "java"}
-ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 FAILURE = re.compile(r"(?i)\b(fail(ed|ure|ures)?|errors?|not ok|traceback|panic|expected|unbound variable|not found)\b")
 PASSED = re.compile(r"\bPASS(ED)?\b|\b0 (failed|failures|errors)\b")
+# What test tools print when no test ran, and when at least one did
+NO_TEST = re.compile(r"(?i)\bno tests? (ran|run|found|files?|were found|to run|is available)|Tests run: 0,|\b0 passing|"
+                     r"NO-SOURCE|NOTESTS|running 0 tests|Executed 0 of 0|\b0 tests\b")
+ANY_TEST = re.compile(r"(?m)\b[1-9]\d* (?:tests?|examples?|specs?|passed|passing|failed|failing)\b|Tests(?: run:|=)\s*[1-9]|"
+                      r"\b(?:Passed|Failed):\s*[1-9]|Executed [1-9]|^ok\b(?!.*no tests)|^\s*(?:--- )?(?:FAIL|not ok)\b|"
+                      r"^> Task \S*\btest(?: FAILED)?$|^# (?:pass|fail) [1-9]")
+# A failure anywhere in the command counts, not only one at its end
+SHELL = ["bash", "-e", "-o", "pipefail", "-c"]
+PACKAGE_FILES = ("package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "pyproject.toml", "poetry.lock", "uv.lock")
 
 
-class Done(NamedTuple):
-    exit: Optional[int]  # None: stopped by the time limit
-    output: str
-    seconds: int
+def not_run(tool: str, reason: str) -> Json:
+    return {"tool": tool, "status": "NOT_RUN", "exit": None, "output": "", "reason": reason}
 
 
-class Copies:
-    """Throwaway copies of the project, one per use."""
-
-    def __init__(self, run: Run, work: Path) -> None:
-        self.run, self.work = run, work
-
-    def new(self, side: str) -> Path:
-        copy = Path(tempfile.mkdtemp(prefix=f"{side}-", dir=self.work)) / "project"
-        git(self.run.repo, "clone", "-q", "--shared", "--no-checkout", "--template=", str(self.run.repo), str(copy))
-        git(copy, "remote", "remove", "origin")
-        git(copy, "-c", "core.hooksPath=/dev/null", "-c", "advice.detachedHead=false", "checkout", "-q", "-B", "review",
-            self.run.settings[side])
-        return copy
+def argument(path: str, folder: str) -> str:
+    """A path as an argument: seen from the folder, and never taken for an option."""
+    path = os.path.relpath(path, folder) if folder else path
+    return "./" + path if path.startswith("-") else path
 
 
-def execute(command: List[str], cwd: Path, seconds: float) -> Done:
-    """Run one command without input, private variables or survivors."""
-    temporary = cwd.parent / "tmp"
-    temporary.mkdir(exist_ok=True)
-    env = {k: v for k, v in os.environ.items() if not PRIVATE_ENV.search(k)}
-    env.update(TMPDIR=str(temporary), TERM="dumb", CI="true", PYTHONDONTWRITEBYTECODE="1")
-    begin = time.monotonic()
-    log = cwd.parent / "output"
-    code: Optional[int]
-    with log.open("wb") as sink:
-        try:
-            process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=sink,
-                                       stderr=subprocess.STDOUT, start_new_session=True)
-        except OSError as error:
-            return Done(127, str(error), 0)
-        try:
-            code = process.wait(timeout=seconds)
-        except subprocess.TimeoutExpired:
-            code = None
-        try:  # the whole group, also what the command left in the background
-            os.killpg(process.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-        process.wait()
-    with log.open("rb") as source:
-        size = source.seek(0, os.SEEK_END)
-        source.seek(max(0, size - 2_000_000))
-        text = source.read().decode("utf-8", "replace")
-    text = ANSI.sub("", text).replace("\r", "\n")
-    for path, name in ((str(cwd) + "/", ""), (str(cwd), "."), (str(temporary), "$TMPDIR")):
-        text = text.replace(path, name)
-    text = "[output withheld: contains a private key]" if PRIVATE_KEY.search(text) else hide_secrets(text)[0]
-    return Done(code, text.strip("\n"), round(time.monotonic() - begin))
+def named_tool(word: str, command: str, folder: str) -> str:
+    return f"{word} ({command})" + (f" in {folder}" if folder else "")
 
 
 def same(line: str) -> str:
@@ -115,57 +80,70 @@ def shorten(lines: List[str], limit: int) -> str:
 
 # ---- Lint ----
 
-def lint(run: Run, copies: Copies) -> Json:
-    result: Json = {"tool": "lint", "status": "NOT_RUN", "exit": None, "output": ""}
-    command = conf_value(run.repo, "CC_LINT_COMMAND")
-    if not command or command.startswith("echo "):
-        return {**result, "reason": "no lint command is configured"}
-    result["tool"] = f"lint ({command})"
-    suffixes = tuple((conf_value(run.repo, "CC_LINT_EXTENSIONS") or "").split())
-    targets = [t for t in run.read("scope")["targets"]
-               if t["new_blob"] and not t.get("same_as") and not t.get("special")]
-    checked = [t for t in targets if not suffixes or t["path"].endswith(suffixes)]
-    if not checked:
-        return {**result, "reason": "no changed file has a type that the lint command checks"}
-    copy = copies.new("head")
-    named = command + "".join((copy / w).read_text(encoding="utf-8", errors="replace")
-                              for w in command.split() if (copy / w).is_file())
-    kinds = {kind_of(t["path"]) for t in checked}
-    missing = [n for n, kind in LINTERS.items() if kind in kinds and re.search(rf"\b{n}\b", named) and not shutil.which(n)]
+def lint(check: Check, copies: Copies, limits: Json, python_changed: bool) -> Json:
+    """Run the lint command of one check on its files."""
+    command, folder = check.lint or "", check.folder
+    result = not_run(named_tool("lint", command, folder), "no changed file has a type that the lint command checks")
+    if not check.files:
+        return result
+    copy = copies.look(folder)
+    ready, reason = pick(command, copies, copy, folder, python_changed)
+    if ready is None:
+        return {**result, "reason": f"{reason}: {', '.join(t['path'] for t in check.files)}"}
+    result["tool"] = named_tool("lint", ready, folder)
+    named = ready + "".join((copy / folder / w).read_text(encoding="utf-8", errors="replace")
+                            for w in ready.split() if (copy / folder / w).is_file() and (copy / folder / w).suffix == ".sh")
+    kinds = {kind_of(t["path"]) for t in check.files}
+    path = copies.environment(copy).get("PATH")
+    missing = [n for n, kind in LINTERS.items() if kind in kinds and re.search(rf"\b{n}\b", named)
+               and not re.search(rf"\bnpx\b.*\b{n}\b|\b{n}:", named) and not shutil.which(n, path=path)]
     old_copy: Optional[Path] = None
     lines: List[str] = []
-    known, code, stopped = 0, 0, []
+    seen_before: List[str] = []
+    code, silent, stopped = 0, [], []
     deadline = time.monotonic() + LINT_SECONDS
-    for target in checked if "$1" in command else checked[:1]:
-        done = execute(["bash", "-c", command, "lint", target["path"]], copy, max(1, deadline - time.monotonic()))
+    for target in check.files if "$1" in ready else check.files[:1]:
+        done = copies.execute([*SHELL, ready, "lint", argument(target["path"], folder)], copy, folder,
+                              max(1, deadline - time.monotonic()))
         if done.exit is None or done.exit in (126, 127):
             stopped.append(target["path"])
             continue
-        code = max(code, done.exit)
+        code = max(code, abs(done.exit))
         found = [x for x in done.output.split("\n") if x.strip()]
+        if done.exit and not found:
+            silent.append(target["path"])
         if found and target["old_blob"]:
-            old_copy = old_copy or copies.new("base")
-            before = execute(["bash", "-c", command, "lint", target.get("old_path", target["path"])], old_copy,
-                             max(1, deadline - time.monotonic()))
-            old = {same(x) for x in before.output.split("\n")}
-            known += sum(same(x) in old for x in found)
-            found = [x for x in found if same(x) not in old]
+            old_copy = old_copy or copies.new("base", folder)
+            if (old_copy / folder).is_dir():
+                before = copies.execute([*SHELL, ready, "lint", argument(target.get("old_path", target["path"]), folder)],
+                                        old_copy, folder, max(1, deadline - time.monotonic()))
+                old = {same(x) for x in before.output.split("\n")}
+                seen_before += [x for x in found if same(x) in old]
+                found = [x for x in found if same(x) not in old]
         lines += found
     notes = []
     if missing:
         notes.append(f"{', '.join(missing)} not installed, only a weaker check ran")
     if stopped:
         notes.append(f"did not run for {', '.join(stopped)}")
-    if re.match(r"(bash|sh|zsh) -n\b", command):
+    if silent:
+        notes.append(f"failed without any message for {', '.join(silent)}")
+    if re.match(r"(bash|sh|zsh) -n\b", ready):
         notes.append("this command checks only the syntax")
-    if known:
-        notes.append(f"{known} lines left out that are also on main")
-    if len(checked) < len(targets):
-        notes.append("not checked, other file type: " + ", ".join(t["path"] for t in targets if t not in checked))
-    if not lines and len(stopped) < len(checked):
-        notes.insert(0, "nothing new found")
-    result.update(status="NOT_RUN" if len(stopped) == len(checked) else "PARTIAL" if missing or stopped else "OK",
-                  exit=code, output=shorten(lines, run.limits["tool_output_bytes"]))
+    if "||" in ready:
+        notes.append("the command can hide a failure")
+    if seen_before:
+        notes.append(f"{len(seen_before)} lines left out that are also on main")
+    if not lines and not silent and len(stopped) < len(check.files):
+        if code:  # also a tool that cannot even start fails like this on both sides
+            notes.insert(0, f"failed with exit {code}, but every line is also on main; the first ones are shown")
+            lines = seen_before[:3]
+        else:
+            notes.insert(0, "nothing new found")
+    status = "NOT_RUN" if len(stopped) == len(check.files) or stopped and "$1" not in ready \
+        else "PARTIAL" if missing or stopped or silent or "||" in ready else "OK"
+    result.update(status=status, exit=None if status == "NOT_RUN" else code, output=shorten(lines, limits["tool_output_bytes"]))
+    result.pop("reason")
     return {**result, "reason": "; ".join(notes)} if notes else result
 
 
@@ -177,12 +155,14 @@ class Plan(NamedTuple):
 
 
 def plan(command: str, tree: Dict[str, Any], texts: Dict[str, str]) -> Plan:
-    """How to run a single test file. Never runs a file that the project's own command would not run."""
+    """How to run a single test file. Never runs a file that the project's own command would not run.
+
+    The paths are seen from the folder where the command runs."""
     try:
         words = shlex.split(command)
     except ValueError:
-        return Plan(["bash", "-c", command], [])
-    everything = Plan(["bash", "-c", command], [])
+        return Plan([*SHELL, command], [])
+    everything = Plan([*SHELL, command], [])
     if any(re.search(r"[;&|<>$`]", w) for w in words):
         return everything
     for number, word in enumerate(words):
@@ -232,31 +212,43 @@ def choose(run: Run, candidates: List[str]) -> List[str]:
     return sorted(score, key=lambda p: (-score[p], p))
 
 
-def one_test(copies: Copies, command: List[str], path: str, on_base: bool, deadline: float, limits: Json) -> Json:
+def ran_tests(done: Done) -> Optional[bool]:
+    """Did at least one test run? None: the output does not say it."""
+    if ANY_TEST.search(done.output):
+        return True
+    return False if NO_TEST.search(done.output) else None
+
+
+def one_test(copies: Copies, command: List[str], name: str, folder: str, on_base: bool, single: bool, deadline: float,
+             limits: Json) -> Json:
     """Run a test. After a failure: is it also there on main, and does it stay?"""
-    result: Json = {"tool": f"test {path}", "status": "NOT_RUN", "exit": None, "output": ""}
+    result = not_run(name if name.startswith("all") else f"test {name}", "")
+    result.pop("reason")
 
     def go(side: str) -> Optional[Done]:
-        left = min(limits["test_seconds"], deadline - time.monotonic())
-        if left < 2:
-            return None
-        copy = copies.new(side)
+        copy = copies.new(side, folder)
         try:
-            return execute(command, copy, left)
+            left = min(limits["test_seconds"], deadline - time.monotonic())
+            return copies.execute(command, copy, folder, left) if left >= 2 and (copy / folder).is_dir() else None
         finally:
             shutil.rmtree(copy.parent, ignore_errors=True)
 
-    first = go("head")
+    first = go("head") if deadline - time.monotonic() >= 2 else None
     if first is None:
         return {**result, "reason": "no time left"}
     result["seconds"] = first.seconds
     if first.exit is None:
         return {**result, "reason": f"stopped after {first.seconds} seconds"}
-    if first.exit in (126, 127):
-        return {**result, "reason": "command not found", "output": shorten(first.output.split("\n")[-3:], 500)}
     lines = [x for x in first.output.split("\n") if x.strip()]
+    if first.exit in (126, 127):
+        return {**result, "reason": "command not found", "output": shorten(lines[-3:], 500)}
+    ran = True if command[0] == "bash" and single else ran_tests(first)  # a script of the project says it as it likes
+    if ran is False:
+        return {**result, "reason": f"no test was executed (exit {first.exit})", "output": shorten(lines[-3:], 500)}
     result.update(status="OK", exit=first.exit)
     if first.exit == 0:
+        if ran is None:
+            result.update(status="PARTIAL", reason="passed, but the output does not say that any test ran")
         return {**result, "output": shorten(lines[-1:], 300)}
     shown = failures(first.output) or lines[-20:]
     before = go("base") if on_base else None
@@ -277,56 +269,99 @@ def one_test(copies: Copies, command: List[str], path: str, on_base: bool, deadl
     return {**result, "reason": note, "output": shorten(shown + [x for x in lines[-1:] if x not in shown], limits["tool_output_bytes"])}
 
 
-def tests(run: Run, copies: Copies) -> Tuple[List[Json], List[str]]:
-    limits = run.limits
-    command = conf_value(run.repo, "CC_TEST_COMMAND")
-    if not command or command.startswith("echo "):
-        return [{"tool": "tests", "status": "NOT_RUN", "exit": None, "output": "",
-                 "reason": "no test command is configured"}], ["no test command"]
+def tests(check: Check, run: Run, copies: Copies, deadline: float, python_changed: bool) -> List[Json]:
+    """Run the tests of one check that belong to the change."""
+    limits, folder, prefix = run.limits, check.folder, check.folder + "/" if check.folder else ""
+    command, reason = pick(check.test or "", copies, copies.look(folder), folder, python_changed)
+    if command is None:
+        return [not_run(named_tool("tests", check.test or "", folder), reason)]
     tree = read_tree(run.repo, run.settings["head"])
     old_tree = read_tree(run.repo, run.settings["base"])
-    named = [p for w in command.split() for p in [w[2:] if w.startswith("./") else w] if p in tree]
-    blobs = read_blobs(run.repo, [tree[p].blob for p in named])
-    how = plan(command, tree, {p: blobs[tree[p].blob] or "" for p in named})
-    deadline = time.monotonic() + limits["measure_seconds"]
+    own = {p[len(prefix):]: e for p, e in tree.items() if p.startswith(prefix)}
+    if check.pack in ("node", "react"):  # a package below has its own command
+        names, mark = by_folder(tree), f"{prefix}package.json"
+        own = {p: e for p, e in own.items() if nearest(prefix + p, MARKS["js"], names) == mark}
+    named = [p for w in command.split() for p in [w[2:] if w.startswith("./") else w] if p in own]
+    blobs = read_blobs(run.repo, [own[p].blob for p in named])
+    how = plan(command, own, {p: blobs[own[p].blob] or "" for p in named})
     if not how.candidates:
-        result = one_test(copies, how.prefix, f"all ({command})", True, deadline, limits)
-        return [result], [] if result["status"] == "OK" else [f"tests: {result['reason']}"]
-    chosen = choose(run, how.candidates)
+        return [one_test(copies, how.prefix, named_tool("all", command, folder), folder, True, False, deadline, limits)]
+    candidates = [prefix + p for p in how.candidates]
+    chosen = choose(run, candidates)
     todo, rest = chosen[:limits["tests_max"]], chosen[limits["tests_max"]:]
     workers = max(1, min(limits["tests_parallel"], (os.cpu_count() or 2) - 1))
     with ThreadPoolExecutor(workers) as pool:
-        results = list(pool.map(
-            lambda p: one_test(copies, [*how.prefix, p], p, p in old_tree, deadline, limits), todo))
-    gaps = [f"{r['tool']}: {r['reason']}" for r in results if r["status"] != "OK"]
-    others = len(how.candidates) - len(chosen)
+        results = list(pool.map(lambda p: one_test(copies, [*how.prefix, argument(p, folder)], p, folder, p in old_tree,
+                                                   True, deadline, limits), todo))
+    others = len(candidates) - len(chosen)
     reasons = []
     if rest:
         reasons.append(f"matching, but over the limit of {limits['tests_max']}: {', '.join(rest)}")
     if others:
         reasons.append(f"{others} without a visible link to the change")
     if reasons:
-        results.append({"tool": "other tests", "status": "NOT_RUN", "exit": None, "output": "",
-                        "reason": "; ".join(reasons)})
-        gaps.append(f"{len(rest) + others} of {len(how.candidates)} tests not run")
-    return results, gaps
+        results.append(not_run("other tests" + (f" in {folder}" if folder else ""), "; ".join(reasons)))
+    return results
+
+
+# ---- All together ----
+
+def with_reason(files: Dict[str, str]) -> str:
+    """The files, grouped by the reason why nothing checks them."""
+    groups: Dict[str, List[str]] = {}
+    for path, reason in files.items():
+        groups.setdefault(reason, []).append(path)
+    return "; ".join(f"{', '.join(paths)}: {reason}" for reason, paths in groups.items())
+
+
+def lint_all(choice: Choice, copies: Copies, limits: Json, python_changed: bool) -> List[Json]:
+    results = []
+    if "lint" in choice.errors:
+        results.append(not_run("lint", choice.errors["lint"]))
+    results += [lint(c, copies, limits, python_changed) for c in choice.checks if c.lint and (c.files or not c.pack)]
+    if choice.no_code:
+        text = "not checked, other file type: " + ", ".join(choice.no_code)
+        if results and results[0]["status"] != "NOT_RUN":
+            results[0]["reason"] = "; ".join(x for x in (results[0].get("reason"), text) if x)
+    if choice.no_lint:
+        results.append(not_run("lint of other files" if results else "lint",
+                               "no lint command is configured. " + with_reason(choice.no_lint)))
+    return results or [not_run("lint", "no lint command is configured")]
+
+
+def test_all(choice: Choice, run: Run, copies: Copies, python_changed: bool) -> List[Json]:
+    results = []
+    if "test" in choice.errors:
+        results.append(not_run("tests", choice.errors["test"]))
+    deadline = time.monotonic() + run.limits["measure_seconds"]
+    for check in choice.checks:
+        if check.test:
+            results += tests(check, run, copies, deadline, python_changed)
+    if choice.no_test:
+        results.append(not_run("tests of other files" if results else "tests",
+                               "no test command is configured. " + with_reason(choice.no_test)))
+    return results or [not_run("tests", "no test command is configured")]
 
 
 def measure(run: Run) -> Json:
     """What do the tools say?"""
     with tempfile.TemporaryDirectory(prefix="cc-measure.") as folder:
-        copies = Copies(run, Path(folder).resolve())
-        gaps: List[str] = []
         try:
-            first = lint(run, copies)
-        except StepError as error:
-            first = {"tool": "lint", "status": "NOT_RUN", "exit": None, "output": "", "reason": str(error)}
-        if first["status"] != "OK":
-            gaps.append(f"lint: {first['reason']}")
-        try:
-            others, more = tests(run, copies)
-        except StepError as error:
-            others = [{"tool": "tests", "status": "NOT_RUN", "exit": None, "output": "", "reason": str(error)}]
-            more = [f"tests: {error}"]
-    results = [{"id": f"X{n}", **r} for n, r in enumerate([first, *others], 1)]
-    return run.write("measure", "MEASURE", gaps + more, results=results)
+            targets = [t for t in run.read("scope")["targets"] if not t.get("same_as") and not t.get("special")]
+            tree = read_tree(run.repo, run.settings["head"])
+            choice = choose_commands(run.repo, targets, tree,
+                                     lambda p: read_blobs(run.repo, [tree[p].blob])[tree[p].blob] or "")
+            copies = Copies(run, Path(folder).resolve())
+            python_changed = any(kind_of(t["path"]) == "python" for t in targets)
+            results = lint_all(choice, copies, run.limits, python_changed)
+            results += test_all(choice, run, copies, python_changed)
+            notes = list(copies.problems)
+            stale = [t["path"] for t in targets if t["path"].rpartition("/")[2] in PACKAGE_FILES]
+            if stale and copies.packages:
+                notes.append(f"{', '.join(stale)} changed, the installed packages can be older")
+            if notes:
+                results.append(not_run("installed packages", "; ".join(notes)))
+        except (StepError, OSError) as error:
+            results = [not_run("lint and tests", str(error))]
+    gaps = [f"{r['tool']}: {r['reason']}" for r in results if r["status"] != "OK"]
+    return run.write("measure", "MEASURE", gaps, results=[{"id": f"X{n}", **r} for n, r in enumerate(results, 1)])

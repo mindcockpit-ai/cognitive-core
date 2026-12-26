@@ -60,6 +60,7 @@ suite_pretty_name() {
         42-cc-verify.sh) echo "Verify and Report Steps of cc- Agents" ;;
         43-cc-judge.sh) echo "Judge Step of cc- Agents" ;;
         44-cc-languages.sh) echo "Languages of cc- Agents" ;;
+        45-cc-commands.sh) echo "Commands of cc- Agents" ;;
         *) echo "$1" ;;
     esac
 }

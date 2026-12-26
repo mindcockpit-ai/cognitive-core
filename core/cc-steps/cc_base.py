@@ -95,24 +95,27 @@ def denied_by(path: str, globs: Iterable[str]) -> Optional[str]:
     return None
 
 
-def conf_value(repo: Path, key: str) -> Optional[str]:
-    """A setting of the project. The conf file is read as text, never executed.
+def setting(conf: Path, key: str) -> Optional[str]:
+    """A setting of a conf file, which is read as text and never executed.
 
     The value must be one quoted string. "$1" may stand in it, other variables may not.
     """
+    text = conf.read_text(encoding="utf-8", errors="replace")
+    line = rf"^[ \t]*(?:export[ \t]+)?{key}"
+    found = re.findall(line + r"\+?=.*$", text, re.M)
+    if not found:
+        return None
+    value = re.findall(line + r"""=(?:"((?:[^"$`\\]|\\?\$1(?!\d))*)"|'([^']*)')[ \t]*(?:\#.*)?$""", text, re.M)
+    if len(found) != 1 or len(value) != 1:
+        raise StepError(f"{key} in {conf.name} cannot be read safely: use one plain quoted string")
+    return (value[0][0].replace("\\$1", "$1") or value[0][1]).strip()
+
+
+def conf_value(repo: Path, key: str) -> Optional[str]:
+    """A setting of the project."""
     for name in ("cognitive-core.conf", ".claude/cognitive-core.conf"):
-        conf = repo / name
-        if not conf.is_file():
-            continue
-        text = conf.read_text(encoding="utf-8", errors="replace")
-        line = rf"^[ \t]*(?:export[ \t]+)?{key}"
-        found = re.findall(line + r"\+?=.*$", text, re.M)
-        if not found:
-            return None
-        value = re.findall(line + r"""=(?:"((?:[^"$`\\]|\\?\$1(?!\d))*)"|'([^']*)')[ \t]*(?:\#.*)?$""", text, re.M)
-        if len(found) != 1 or len(value) != 1:
-            raise StepError(f"{key} in {name} cannot be read safely: use one plain quoted string")
-        return (value[0][0].replace("\\$1", "$1") or value[0][1]).strip()
+        if (repo / name).is_file():
+            return setting(repo / name, key)
     return None
 
 
@@ -231,7 +234,8 @@ def kind_of(path: str, text: str = "") -> str:
 
 def is_test(path: str) -> bool:
     return bool(re.search(r"(^|/)(tests?|specs?|__tests__)/|(^|[/._-])(test|spec)[._-]|[._-](test|spec)\.[a-z]+$",
-                          path.lower()))
+                          path.lower())
+                or re.search(r"[a-z0-9](Tests?|IT|Spec)\.(java|cs|kt|scala|groovy)$|(^|/)[^/]*\.Tests?/|\.t$|(^|/)Test[A-Z]\w*\.java$", path))
 
 
 def rank(path: str) -> Tuple[int, bool, str]:
