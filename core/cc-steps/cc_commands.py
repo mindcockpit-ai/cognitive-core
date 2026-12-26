@@ -15,7 +15,7 @@ import shutil
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple, Union
 
-from cc_base import Json, StepError, conf_value, kind_of, setting
+from cc_base import Json, StepError, conf_value, is_example, kind_of, setting
 from cc_copies import Copies
 
 PACKS = Path(__file__).resolve().parents[2] / "language-packs"
@@ -155,6 +155,9 @@ def choose_commands(repo: Path, targets: List[Json], tree: Iterable[str], read: 
     no_test: Dict[str, str] = {}
     for target in targets:
         path = target["path"]
+        if is_example(path):  # its values must not get into the output of a tool
+            no_code.append(path)
+            continue
         by_conf = {w: bool(own.get(w) or w in errors) and (not suffixes or path.endswith(suffixes)) for w in ("lint", "test")}
         there = bool(target["new_blob"])
         if by_conf["lint"] and there:

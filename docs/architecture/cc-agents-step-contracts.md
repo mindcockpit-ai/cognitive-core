@@ -120,6 +120,7 @@ A rule is a list item below a heading with a word like "rules", "standards" or "
 | File | Rule |
 |---|---|
 | `.env`, key files and the like, and the project's own deny list | never copied, changed or not |
+| a changed `*.example` file | names and comments; every value is replaced by `[value hidden]` |
 | name contains "secret", "password", "token" and the like | not copied, except a changed source or text file: its content decides |
 | contains a private key | never copied |
 | any other text | possible passwords and keys are replaced by `[HIDDEN: possible password or key]`, and `hidden` lists the lines |
@@ -135,7 +136,8 @@ The exception exists because a script that handles secrets usually has "secret" 
 {"step": "RELATE", "format": 1, "status": "OK",
  "links": [{"id": "L1", "target": "T1", "kind": "still_used", "name": "MAX_TIME",
             "path": "backup.sh", "line": 12, "text": "timeout \"$MAX_TIME\" tar cf \"$OUT\" data\n"}],
- "cut": [], "not_found": ["no test found that names settings.sh"], "withheld": []}
+ "cut": [], "not_found": ["no test found that names settings.sh"], "withheld": [],
+ "same_name": [{"target": "T1", "paths": ["old/settings.sh"], "left_out": 0}]}
 ```
 
 | `kind` | What it finds |
@@ -157,7 +159,7 @@ Limits: 10 places per kind and 15 KB together. `cut` counts what was left out. L
 - **Which commands (`cc_commands.py`):** those of the project's `cognitive-core.conf` for the file types in `CC_LINT_EXTENSIONS`. For other changed files the language pack, chosen by the file type and the nearest project file (`package.json`, `pom.xml`, `go.mod` ...); it runs in that folder. A file without a clear command is `NOT_RUN` with its name and the reason.
 - **One command out of `a || b || echo ...`:** the first one whose program and project file exist, without `2>/dev/null` and without the `echo`. So a failure is seen.
 - **Lint:** the changed files. Messages that are also on main are only counted. When a run fails and has no new line, this is said and the first known lines are shown.
-- **Tests:** only the matching ones: changed, naming a changed file, or named like its folder. At most 6, 4 at a time, 5 minutes each and 6 minutes together. The others are `NOT_RUN`.
+- **Tests:** only the matching ones: changed, naming a changed file, or named like its folder. The closest first, 4 at a time, 5 minutes each and 6 minutes together (`measure_seconds`); there is no limit on their number. A linked test for which no time was left is named, the others are counted.
 - **Only tests that the project's own test command would run** are started, never any other script in the test folder. When the command cannot run a single test, the complete command runs within the time limit.
 - **Copies:** every test gets its own throwaway copy and temporary folder. Installed packages (`node_modules`, Python environments) are copied into it, never linked, up to 2 GB (`cc_copies.py`). Other files that git does not know are missing there. Nothing is installed, `npx` runs offline.
 - **A Python environment that points back to the project folder** (an editable installation) is `NOT_RUN`: it would test the wrong code.
@@ -190,6 +192,8 @@ The result can differ between two runs, because tests can. All other script step
  "contains": ["R1", "M1", "M2", "L1", "X1", "X2", "Q1", "Q2"],
  "text": "the questions, rules, code, links and tool results as text"}
 ```
+
+Tool results have their own size limit (`tools_bytes`): every result keeps its line, passed tests share one, and the space for output is divided. So 30 failing tests do not push code out.
 
 The package is split only when it is larger than the limit. A target that does not fit even alone: `PARTIAL`, and the report names what was left out.
 

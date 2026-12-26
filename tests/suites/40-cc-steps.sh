@@ -320,4 +320,42 @@ print("same" if sorted(ours) == sorted(theirs) else sorted(set(ours) ^ set(their
 EOF
 )"
 
+# ---- Examples of settings files, and files with the same name (#463) ----
+E="$T/examples"
+new_repo "$E"
+mkdir -p "$E/one" "$E/two" "$E/three"
+printf '# Where the shop runs\nDB_HOST=old-host\n' > "$E/.env.example"
+printf 'limit: 5\n' > "$E/plain.example"
+echo 'real=hidden-by-name' > "$E/.env"
+for d in one two three; do echo "echo $d" > "$E/$d/start.sh"; done
+save "$E" before
+git -C "$E" checkout -q -b change
+cat > "$E/.env.example" << 'EOF'
+# Where the shop runs
+DB_HOST=new-host
+# DB_USER=commented-value
+export API_URL="https://first.example
+second-line-value"
+PRICE_TABLE=
+  - item-value
+EOF
+printf 'limit: 77123\n' > "$E/plain.example"
+echo 'echo changed' > "$E/one/start.sh"
+save "$E" change
+collect "$E" "$T/run-examples"
+TEXT="$(q "$T/run-examples" package-P1 "d['text']")"
+for name in "Where the shop runs" DB_HOST DB_USER API_URL PRICE_TABLE "limit:"; do
+    assert_contains "example: shows ${name}" "$TEXT" "$name"
+done
+ALL="$(cat "$T/run-examples"/*.json)"
+for value in new-host old-host commented-value first.example second-line-value item-value 77123 hidden-by-name; do
+    assert_not_contains "example: hides ${value}" "$ALL" "$value"
+done
+assert_contains "example: says that a script hid the values" "$TEXT" "An example of a settings file"
+assert_contains "same name: the unchanged files are named" "$TEXT" "Unchanged files with the same name: three/start.sh, two/start.sh"
+printf -- '%s\n%s\n' "$KEY_HEAD" "$KEY_DATA" > "$E/.env.example"
+save "$E" key
+collect "$E" "$T/run-example-key"
+assert_contains "example: a private key in it is refused" "$(q "$T/run-example-key" material "d['withheld']")" "contains a private key"
+
 suite_end

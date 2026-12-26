@@ -19,10 +19,10 @@
     "context_lines": 8,
     "links_per_rule": 10,
     "links_bytes": 15000,
-    "tests_max": 6,
     "tests_parallel": 4,
     "test_seconds": 300,
     "measure_seconds": 360,
-    "tool_output_bytes": 3000
+    "tool_output_bytes": 3000,
+    "tools_bytes": 8000
   }
 }

@@ -35,6 +35,7 @@ ANY_TEST = re.compile(r"(?m)\b[1-9]\d* (?:tests?|examples?|specs?|passed|passing
                       r"^> Task \S*\btest(?: FAILED)?$|^# (?:pass|fail) [1-9]")
 # A failure anywhere in the command counts, not only one at its end
 SHELL = ["bash", "-e", "-o", "pipefail", "-c"]
+NO_TIME = "no time left"
 PACKAGE_FILES = ("package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "pyproject.toml", "poetry.lock", "uv.lock")
 
 
@@ -201,7 +202,7 @@ def choose(run: Run, candidates: List[str]) -> List[str]:
         path = target["path"]
         if path in every or is_test(path):
             continue
-        for name in {source.path for source, _ in relations.mentions(path)}:
+        for name in {p for source, _ in relations.mentions(path) for p in [source.path, *source.copies]}:
             add(name, 3)
         folder, _, name = path.rpartition("/")
         for word, points in ((folder.rpartition("/")[2], 2), (Path(name).stem, 1)):
@@ -235,7 +236,7 @@ def one_test(copies: Copies, command: List[str], name: str, folder: str, on_base
 
     first = go("head") if deadline - time.monotonic() >= 2 else None
     if first is None:
-        return {**result, "reason": "no time left"}
+        return {**result, "reason": NO_TIME}
     result["seconds"] = first.seconds
     if first.exit is None:
         return {**result, "reason": f"stopped after {first.seconds} seconds"}
@@ -288,15 +289,16 @@ def tests(check: Check, run: Run, copies: Copies, deadline: float, python_change
         return [one_test(copies, how.prefix, named_tool("all", command, folder), folder, True, False, deadline, limits)]
     candidates = [prefix + p for p in how.candidates]
     chosen = choose(run, candidates)
-    todo, rest = chosen[:limits["tests_max"]], chosen[limits["tests_max"]:]
     workers = max(1, min(limits["tests_parallel"], (os.cpu_count() or 2) - 1))
     with ThreadPoolExecutor(workers) as pool:
         results = list(pool.map(lambda p: one_test(copies, [*how.prefix, argument(p, folder)], p, folder, p in old_tree,
-                                                   True, deadline, limits), todo))
+                                                   True, deadline, limits), chosen))
     others = len(candidates) - len(chosen)
     reasons = []
-    if rest:
-        reasons.append(f"matching, but over the limit of {limits['tests_max']}: {', '.join(rest)}")
+    late = [r["tool"][5:] for r in results if r.get("reason") == NO_TIME]
+    if late:  # one line for all of them
+        results = [r for r in results if r.get("reason") != NO_TIME]
+        reasons.append(f"linked to the change, but no time left: {', '.join(late)}")
     if others:
         reasons.append(f"{others} without a visible link to the change")
     if reasons:

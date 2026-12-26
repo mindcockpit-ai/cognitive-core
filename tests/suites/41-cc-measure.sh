@@ -22,7 +22,7 @@ mkdir -p "$LOGS" "$T/bin"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 # A PATH without any linter, whatever this computer has installed
-for tool in bash sh git python3 cat grep head sed sleep touch mkdir rm env dirname; do
+for tool in bash sh git python3 cat grep head sed seq sleep touch mkdir rm env dirname; do
     ln -s "$(command -v "$tool")" "$T/bin/$tool"
 done
 
@@ -80,7 +80,7 @@ echo '{}' > "$P/src/data.json"
 s 08-new 'echo "password=\"Tr0ub4dor""-9871\""; echo "error: $PWD/src"; exit 3'
 save "$P" change
 
-profile '{"test_seconds": 4, "tests_max": 7}'
+profile '{"test_seconds": 4}'
 R="$T/run"
 MY_API_TOKEN=abc collect "$P" "$R" "$T/bin"
 assert_eq "collect: exit 0" "0" "$RC"
@@ -124,13 +124,37 @@ assert_eq "copies: own temporary folder, removed afterwards" "gone" "$([ -e "$(c
 s 09-more '# src/price.sh'
 printf '\n' >> "$P/tests/suites/03-worse.sh"
 save "$P" more
-profile '{"test_seconds": 4, "tests_max": 2}'
-collect "$P" "$T/run-few"
-assert_eq "limit: changed tests come first" "3" "$(q "$T/run-few" "len([k for k in r if k in ('03-worse.sh', '08-new.sh', '09-more.sh', '01-price.sh')]) + ('01-price.sh' in r['other tests']['reason'])")"
-assert_contains "limit: matching tests over the limit are named" "$(q "$T/run-few" "r['other tests']['reason']")" "tests/suites/01-price.sh"
 profile '{"measure_seconds": 0}'
 collect "$P" "$T/run-late"
-assert_eq "limit: no time left is NOT_RUN" "{'NOT_RUN'}" "$(q "$T/run-late" "{x['status'] for k, x in r.items() if k[0] == '0'}")"
+assert_eq "limit: without time nothing runs" "NOT_RUN []" "$(q "$T/run-late" "r['other tests']['status'] + ' ' + str([k for k in r if k[0] == '0'])")"
+LATE="$(q "$T/run-late" "r['other tests']['reason']")"
+assert_eq "limit: every linked test is named, the changed ones first" "8 True" \
+    "$(python3 -I -c 'import re,sys; n=re.findall(r"suites/(\d\d)", sys.argv[1]); print(len(n), set(n[:3]) == {"03", "08", "09"})' "$LATE")"
+assert_contains "limit: the others are counted" "$LATE" "1 without a visible link to the change"
+
+# ---- Many failing tests must not push code out of the package ----
+M="$T/loud"
+new_repo "$M"
+echo 'CC_TEST_COMMAND="bash tests/run-all.sh"' > "$M/cognitive-core.conf"
+cp "$P/tests/run-all.sh" "$M/tests/run-all.sh"
+for i in $(seq 10 39); do
+    # shellcheck disable=SC2016  # the text goes into the test as it is
+    printf '# src/price.sh\ngrep -q ok src/price.sh && exit 0\nfor i in $(seq 1 80); do echo "FAIL case $i of a long list in this suite"; done; exit 1\n' > "$M/tests/suites/$i-loud.sh"
+done
+echo '# src/price.sh' > "$M/tests/suites/40-calm.sh"
+{ echo '# ok'; for i in $(seq 1 100); do echo "echo line $i"; done; } > "$M/src/price.sh"
+save "$M" before
+git -C "$M" checkout -q -b change
+{ echo '# no'; for i in $(seq 1 100); do echo "echo changed $i"; done; } > "$M/src/price.sh"
+save "$M" change
+profile '{"tests_parallel": 8}'
+collect "$M" "$T/run-loud"
+assert_eq "many tests: more than 6 run" "30" "$(q "$T/run-loud" "sum(x.get('reason', '').startswith('NEW failure') for x in d['results'])")"
+python3 -I -c 'import json,re,sys
+d = json.load(open(sys.argv[1])); t = d["text"]; tools = t.split("# Tool results\n")[1].split("\n# The change")[0]
+print(all(f"changed {i}\n" in t for i in range(1, 101)), d["status"], len(tools.encode()) < 9500, len(re.findall(r"loud.sh: exit 1 \(NEW failure", tools)),
+      "more lines of output left out for size" in tools, "Passed (exit 0): " in tools and "40-calm.sh" in tools)' "$T/run-loud/package-P1.json" > "$T/loud.txt" 2>&1
+assert_eq "many tests: all code, every failure, bounded output" "True OK True 30 True True" "$(cat "$T/loud.txt")"
 assert_eq "background processes of a test do not survive" "no" "$([ -e "$LOGS/survivor" ] && echo yes || echo no)"
 
 # ---- How a single test is started ----

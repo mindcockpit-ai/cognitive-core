@@ -148,6 +148,52 @@ def hide_secrets(text: str) -> Tuple[str, List[int]]:
     return "\n".join(lines), hidden
 
 
+VALUE = "[value hidden]"
+SETTING = re.compile(r"""^(\s*(?:(?:[#;]|//|--|-)\s*)*(?:export\s+|set\s+)?)(["']?)([A-Za-z_][\w.\[\]-]*)\2(\s*[=:])(.*)$""")
+RANDOM = re.compile(r"(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{20,}|.{60,}")
+
+
+def is_example(path: str) -> bool:
+    return path.lower().endswith(".example")
+
+
+def names_only(text: str) -> str:
+    """An example of a settings file: names and comments stay, every value is hidden.
+
+    A line that is neither (a value of several lines, a list, a key) is hidden completely.
+    """
+    out: List[str] = []
+    open_quote = ""   # the value goes on in the next line
+    for line in text.split("\n"):
+        if open_quote:
+            out.append(VALUE)
+            if open_quote == "\\":
+                open_quote = "\\" if line.rstrip().endswith("\\") else ""
+            elif line.count(open_quote) % 2:
+                open_quote = ""
+            continue
+        found = SETTING.match(line)
+        if found and not RANDOM.fullmatch(found.group(3)):
+            value = found.group(5).strip()
+            before, mark, name, sign = found.groups()[:4]
+            out.append(f"{before}{mark}{name}{mark}{sign}" + (f" {VALUE}" if value else ""))
+            quote = re.match(r"\"\"\"|\'\'\'|[\"\']", value)
+            if quote and value.count(quote.group()) % 2:
+                open_quote = quote.group()
+            elif value.endswith("\\"):
+                open_quote = "\\"
+        elif not line.strip() or re.match(r"\s*(#|;|//|--\s)", line) or re.fullmatch(r"\s*\[[\w .:-]{1,60}\]\s*|\s*[\[\]{}],?\s*", line):
+            out.append(line)
+        else:
+            out.append(VALUE)
+    return "\n".join(out)
+
+
+def safe_text(path: str, text: str) -> Tuple[str, List[int]]:
+    """The text of a file as it may be shown, and the lines where a password or key was replaced."""
+    return hide_secrets(names_only(text) if is_example(path) else text)
+
+
 def visible(line: str) -> str:
     """Show control and direction characters, so that text cannot hide from the reader."""
     if len(line) > MAX_LINE_CHARS:
