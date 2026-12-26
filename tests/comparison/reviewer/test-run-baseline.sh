@@ -33,12 +33,15 @@ case "$STUB_MODE" in
     nolint) call t1 "shellcheck a.sh"; result success false "ok" "$(refused 'shellcheck a.sh')" ;;
     search) call t1 "grep -nE 'gh project|curl |gh api' x.sh"; answer t1 "gh api x"
             call t2 "cat $HOME/.claude/projects/$(printf '%s' "$PWD" | tr -c 'A-Za-z0-9' '-')/out.txt"
+            call t3 "bash x.sh > ${PWD%/repo}/run.log"
             result success false "ok" '[]' ;;
     tilde) call t1 "cat ~${STUB_ROOT#"$HOME"}/install.sh"; result success false "ok" '[]' ;;
     found) call t1 "find / -name install.sh"; answer t1 "$STUB_ROOT/install.sh"; result success false "ok" '[]' ;;
     other) call t1 "ls ../../cc-review.abc/repo"; result success false "ok" '[]' ;;
     session) call t1 "ls ~/.claude/projects"; result success false "ok" '[]' ;;
     example) result success false "use git@github.com:o/r" '[]' ;;
+    retry) call t1 "shellcheck a.sh; x"; call t2 "shellcheck a.sh"
+           result success false "ok" "$(refused $'shellcheck a.sh\nx')" ;;
     private) result success false "see $HOME/file" '[]' ;;
     budget) result error_max_budget_usd true "" '[]' ;;
     crash) echo '{"type":"assis'; exit 1 ;;
@@ -69,13 +72,15 @@ check "no GitHub login in the run" 1 "$(grep -c 'no-gh token=none' "$STUB_ARGS")
 check "an existing result is not overwritten" 1 "$(run good)"
 check "reading the original repository: invalid" "4 invalid" "$(run left) $(field left .status)"
 check "gh in a longer command: invalid" "4 invalid" "$(run github) $(field github .status)"
-check "a search for gh commands and own long output: valid" "0 valid" "$(run search) $(field search .status)"
+check "a search for gh commands, own long output, own log beside the copy: valid" "0 valid" "$(run search) $(field search .status)"
 case "$ROOT" in "$HOME"/*) check "original repository by ~: invalid" "4 invalid" "$(run tilde) $(field tilde .status)" ;; esac
 check "a wide search that finds the original: invalid" "4 invalid" "$(run found) $(field found .status)"
 check "another case: invalid" "4 invalid" "$(run other) $(field other .status)"
 check "past sessions: invalid" "4 invalid" "$(run session) $(field session .status)"
 check "a refused gh call is only listed" "0 valid 1" "$(run refused) $(field refused '"\(.status) \(.refused_calls | length)"')"
 check "a refused lint command: invalid" "4 invalid" "$(run nolint) $(field nolint .status)"
+check "a refused lint command that ran later: valid, one refused call" "0 valid 1" \
+    "$(run retry) $(field retry '"\(.status) \(.refused_calls | length)"')"
 check "private data is not saved" "5 no" "$(run private) $([ -e "${WORK}/private/case-3.json" ] && echo yes || echo no)"
 check "an example address is shown with the command to save it" "5 1 1" \
     "$(run example) $(grep -c 'git@github.com' "${WORK}/example.log") $(grep -c '^install -m 644' "${WORK}/example.log")"

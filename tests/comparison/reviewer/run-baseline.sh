@@ -86,16 +86,16 @@ jq -r 'select(.type == "user") | .message.content | arrays | .[] | select(.type?
     | .content | .. | strings' "${RAW}/events.jsonl" > "${RAW}/outputs.txt"
 # left_copy: calls that reached for the answers, the original repository, other
 # cases, past sessions or GitHub, and answers that came back from there.
-# Not hits: the copy itself, long outputs the client stores for this run, and
+# Not hits: the copy itself, own files beside it, long outputs the client stores for this run, and
 # quoted text such as a search for "gh pr".
 left_copy() {
-    awk -v copy="$COPY" -v root="$ROOT" -v home="$HOME" \
+    awk -v copy="$COPY" -v box="$BOX" -v root="$ROOT" -v home="$HOME" \
         -v own=".claude/projects/$(printf '%s' "$COPY" | tr -c 'A-Za-z0-9' '-')" '
         function swap(s, from, to,    i, out) {
             while ((i = index(s, from)) > 0) { out = out substr(s, 1, i - 1) to; s = substr(s, i + length(from)) }
             return out s
         }
-        { line = swap(swap($0, copy, "."), own, ".")
+        { line = swap(swap(swap($0, copy, "."), own, "."), box, "..")
           called = (FILENAME ~ /inputs\.txt$/)
           if (called) line = swap(swap(swap(line, "${HOME}", home), "$HOME", home), "~/", home "/") }
         index(line, root) || index(line, "comparison/reviewer") || index(line, "cc-verify-cases.") ||
@@ -109,14 +109,17 @@ left_copy() {
 }
 left_copy > "${RAW}/left-copy.txt"
 
+# held_back <pattern>: such a command was refused and never ran in another call
+held_back() { grep -qE "$1" "${RAW}/refused.txt" && ! grep -qE "$1" "${RAW}/inputs.txt"; }
+
 STATUS=valid REASON=""
 if [ "$RC" -ne 0 ] || ! jq -e '.subtype == "success" and (.is_error | not) and ((.result // "") != "")' "${RAW}/result.json" >/dev/null; then
     STATUS=no_result
     REASON="exit ${RC}, $(jq -r '.subtype // "no result message"' "${RAW}/result.json")"
 elif [ -s "${RAW}/left-copy.txt" ]; then
     STATUS=invalid REASON="the run left its copy"
-elif grep -qE 'shellcheck|lint|(^|[ /])tests/|bash -n|py_compile' "${RAW}/refused.txt"; then
-    STATUS=invalid REASON="a lint or test command was refused"
+elif held_back 'shellcheck|lint|bash -n|py_compile' || held_back '(^|[ /])tests/'; then
+    STATUS=invalid REASON="a lint or test command was refused and never ran"
 fi
 
 # ---- Record ----
@@ -124,15 +127,16 @@ jq --arg case "$CASE" --arg agent "$AGENT" --arg status "$STATUS" --arg reason "
     --arg requested "$MODEL" --arg budget "$BUDGET" --argjson seconds "$SECONDS_USED" \
     --arg version "$(claude --version 2>/dev/null | head -1)" \
     --arg hash "$(git hash-object "${ROOT}/core/agents/${AGENT}.md")" \
-    --arg date "$(date -u +%Y-%m-%d)" --rawfile refused "${RAW}/refused.txt" '
+    --arg date "$(date -u +%Y-%m-%d)" '
     (.modelUsage // {}) as $m | def total(f): [$m[] | f // 0] | add // 0;
     {case: $case, agent: $agent, status: $status, reason: $reason, date: $date,
      model_requested: $requested, models_used: ($m | keys), client: $version, agent_file: $hash,
      tokens: (if $m == {} then null else
               {input: total(.inputTokens), output: total(.outputTokens),
                cache_read: total(.cacheReadInputTokens), cache_creation: total(.cacheCreationInputTokens)} end),
-     cost_usd: .total_cost_usd, budget_usd: ($budget | tonumber), seconds: $seconds, turns: .num_turns,
-     refused_calls: ($refused | split("\n") | map(select(. != "")))}' \
+     cost_usd: .total_cost_usd, budget_usd: ($budget | tonumber), seconds: $seconds,
+     ai_seconds: ((.duration_api_ms // null) | if . then . / 1000 | round else null end), turns: .num_turns,
+     refused_calls: [.permission_denials[]? | .tool_input.command // .tool_name]}' \
     "${RAW}/result.json" > "${RAW}/raw-numbers.json"
 jq -r '.result // ""' "${RAW}/result.json" > "${RAW}/raw-review.md"
 for pair in "raw-numbers.json:${CASE}.json" "raw-review.md:${CASE}.md"; do
