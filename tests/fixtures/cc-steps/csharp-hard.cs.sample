@@ -1,0 +1,70 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+namespace Example.Text;
+
+[Obsolete("use {NewFormatter} instead")]
+public sealed class Formatter<T> where T : class, new()
+{
+    private const char Close = '}';
+    private static readonly string Folder = @"C:\temp\{x}\";
+    private static readonly string Quote = @"say ""}"" now
+} still in the verbatim string
+";
+    private const string Json = """
+        { "open": "{", "close": "}" }
+        """;
+
+    static Formatter() { }
+
+    public Formatter() : this(0)
+    {
+    }
+
+    private Formatter(int width) => Width = width;
+
+    internal int Width { get; init; }
+
+    public string Label
+    {
+        get
+        {
+            return $"{{{typeof(T).Name}}}";
+        }
+    }
+
+    string Wrap(string value) => $"{(value.Length > 0 ? $"<{value}>" : "}")}";
+
+    string Wrap(string value, int count)
+    {
+        var raw = $$"""
+            {"value": "{{value}}", "brace": "}"}
+            """;
+        return raw + count;
+    }
+
+    public async Task<Dictionary<string, List<T>>> LoadAsync<TKey>(
+        IEnumerable<TKey> keys,
+        Func<TKey, Task<T>>? fetch = null)
+        where TKey : notnull
+    {
+        var map = new Dictionary<string, List<T>> { { "}", new() } };
+        foreach (var key in keys)
+        {
+            T Create()
+            {
+                return new T();
+            }
+            map[key.ToString()!] = new List<T> { Create() };
+        }
+        await Task.Yield();
+        return map;
+    }
+
+    public class Nested
+    {
+        // } comment
+        static bool IsClose(char c) => c is Close or ')';
+    }
+}

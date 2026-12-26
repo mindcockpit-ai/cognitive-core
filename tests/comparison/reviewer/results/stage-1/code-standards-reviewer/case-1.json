@@ -1,0 +1,27 @@
+{
+  "case": "case-1",
+  "agent": "code-standards-reviewer",
+  "status": "valid",
+  "reason": "first recorded as invalid, see README: changed after the first run",
+  "date": "2026-12-25",
+  "model_requested": "claude-sonnet-5-6",
+  "models_used": [
+    "claude-sonnet-5-6"
+  ],
+  "client": "2.1.358 (Claude Code)",
+  "agent_file": "bb2ac470db5c41580f97acf96153a8c654e122bf",
+  "tokens": {
+    "input": 12,
+    "output": 6834,
+    "cache_read": 178638,
+    "cache_creation": 51468
+  },
+  "cost_usd": 0.2920998,
+  "budget_usd": 3,
+  "seconds": 183,
+  "ai_seconds": 49,
+  "turns": 7,
+  "refused_calls": [
+    "R=$PWD; T=$(mktemp -d); mkdir $T/s $T/w; cat > $T/s/t.sh <<'EOF'\nR=$1; W=$2; H=$R/core/hooks/validate-git-remote-secret.sh\nexport CLAUDE_PROJECT_DIR=$W HOME=$W\nS='s3cr''etpw'; U=\"https://bob:${S}@example.com/r.git\"; B=\"https://plainTokenValue123@example.com/r.git\"; G='gi''t'\nrun(){ o=$(jq -n --arg c \"$1\" '{tool_input:{command:$c}}' | bash $H 2>&1); case \"$o\" in *'\"deny\"'*) echo \"DENY  | $1\";; \"\") echo \"allow | $1\";; *) echo \"OTHER | $1 | $o\";; esac; }\nrun \"$G remote add o $B\"\nrun \"$G config remote.origin.url $U\"\nrun \"$G config --add remote.origin.url $U\"\nrun \"$G config url.$U.insteadOf https://example.com/\"\nrun \"$G submodule add $U\"\nrun \"$G ls-remote $U\"\nrun \"$G commit -m 'docs: never clone $U'\"\nrun \"$G push origin main && curl $U\"\ncd $W && $G init -q r && cd r && $G remote add origin \"$U\"\nfor p in $H $R/plugin/scripts/validate-git-remote-secret.sh; do echo \"== session $p\"; echo '{\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}' | CLAUDE_PROJECT_DIR=$W/r bash $p; echo \" rc=$?\"; done\nEOF\nbash $T/s/t.sh $R $T/w\necho ---; grep -nE '^_cc_[a-z_]+\\(\\)' plugin/scripts/_lib.sh\nfor f in {core,.claude}/hooks/validate-git-remote-secret.sh plugin/scripts/validate-git-remote-secret.sh tests/suites/06-security-hooks.sh; do bash -n $f && echo ok $f; done\ncommand -v shellcheck && shellcheck core/hooks/validate-git-remote-secret.sh\nbash tests/suites/06-security-hooks.sh 2>&1 | grep -E 'git-remote|Results|FAIL'; git status --short"
+  ]
+}

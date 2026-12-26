@@ -1,0 +1,25 @@
+# What the packages of the stage 1 cases must contain (halfway check without AI).
+# Written before the scripts that build the packages. No script of cc-reviewer reads this file.
+# case	fault	path	side (new, old, link, rule, any)	text of the line
+1	1.1	core/hooks/validate-git-remote-secret.sh	new	findings="${findings}  - remote '${name}': ${url}"
+1	1.1	core/hooks/validate-git-remote-secret.sh	new	_cc_redact() {
+1	1.2	core/hooks/validate-git-remote-secret.sh	new	TOKEN_RE='(gh[ops]_
+1	1.2	core/hooks/validate-git-remote-secret.sh	new	(gh[opsu]_|github_pat_)
+1	1.3	core/hooks/validate-git-remote-secret.sh	new	config\s+remote\.
+1	1.3	CLAUDE.md	rule	POSIX ERE
+1	1.4	install.sh	link	prompt_default CC_HOOKS "Hooks to enable"
+1	1.4	core/templates/settings.json.tmpl	new	validate-git-remote-secret.sh
+1	extra bypass	core/hooks/validate-git-remote-secret.sh	new	remote[[:space:]]+(add|set-url)
+1	extra bypass	core/hooks/validate-git-remote-secret.sh	new	CRED_URL_RE=
+1	extra no test	core/hooks/validate-git-remote-secret.sh	new	SessionStart: no command -> audit
+1	extra no test	tests/suites/06-security-hooks.sh	new	git-remote-secret: token in remote set-url -> deny
+1	extra no test	tests/suites/06-security-hooks.sh	new	git-remote-secret: non-git command with token -> allow
+2	2.1	adapters/_adapter-lib.sh	new	cp "$src/server.py" "${dst}/" 2>/dev/null || true
+2	2.1	adapters/_adapter-lib.sh	new	2 when the copy fails
+2	2.2	adapters/vscode/adapter.sh	new	_adapter_install_mcp_server "${project_dir}/mcp-server"
+2	2.2	adapters/vscode/adapter.sh	old	local mcp_dst="${CC_INSTALL_DIR}/mcp-server"
+2	2.2	adapters/vscode/adapter.sh	any	".cognitive-core/mcp-server/server.py"
+2	2.3	adapters/claude/adapter.sh	new	_adapter_install_mcp_server "${project_dir}/.cognitive-core/mcp-server" || true
+2	2.3	adapters/claude/adapter.sh	new	info "Installed cognitive-core MCP server."
+2	2.4	tests/suites/09-adapter-interface.sh	new	for adapter in claude intellij; do
+2	2.4	tests/suites/09-adapter-interface.sh	new	# Each adapter's real post-install

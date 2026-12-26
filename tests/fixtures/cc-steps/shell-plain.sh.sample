@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LOG_DIR="${LOG_DIR:-./logs}"
+KEEP_DAYS=7
+
+log() {
+    printf '%s %s\n' "$(date +%H:%M:%S)" "$*"
+}
+
+check_dir() {
+    if [ ! -d "$LOG_DIR" ]; then
+        log "missing directory: $LOG_DIR"
+        return 1
+    fi
+}
+
+rotate() {
+    local file
+    for file in "$LOG_DIR"/*.log; do
+        [ -e "$file" ] || continue
+        mv "$file" "${file}.1"
+    done
+}
+
+cleanup() {
+    find "$LOG_DIR" -name '*.log.1' -mtime "+$KEEP_DAYS" -delete
+}
+
+main() {
+    check_dir
+    rotate
+    cleanup
+    log "done"
+}
+
+main "$@"

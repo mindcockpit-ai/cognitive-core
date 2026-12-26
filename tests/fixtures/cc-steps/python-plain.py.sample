@@ -1,0 +1,42 @@
+"""Small helpers to summarise measurements."""
+
+import statistics
+from dataclasses import dataclass, field
+
+LIMIT = 100
+
+
+@dataclass
+class Series:
+    name: str
+    values: list = field(default_factory=list)
+
+    def add(self, value: float) -> None:
+        if len(self.values) >= LIMIT:
+            self.values.pop(0)
+        self.values.append(value)
+
+    @property
+    def mean(self) -> float:
+        if not self.values:
+            return 0.0
+        return statistics.fmean(self.values)
+
+
+def load(lines):
+    series = {}
+    for line in lines:
+        name, _, raw = line.partition("=")
+        if not raw:
+            continue
+        series.setdefault(name, Series(name)).add(float(raw))
+    return series
+
+
+def report(series):
+    rows = [f"{s.name}: {s.mean:.2f}" for s in series.values()]
+    return "\n".join(rows)
+
+
+if __name__ == "__main__":
+    print(report(load(["a=1", "a=3"])))

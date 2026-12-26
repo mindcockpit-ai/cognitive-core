@@ -1,0 +1,67 @@
+package render
+
+import (
+	"fmt"
+	"strings"
+)
+
+const banner = `usage: { render }
+func ghost() {
+}`
+
+const closer = '}'
+
+type Node[T interface{ ~string | ~int }] struct {
+	Value T `json:"value,omitempty"`
+	Next  *Node[T]
+}
+
+type Walker interface {
+	Walk(func(string) error) error
+}
+
+var normalize = func(s string) string {
+	return strings.Trim(s, "{}")
+}
+
+func Map[T any, U any](
+	items []T,
+	convert func(T) U,
+) (result []U) {
+	for _, item := range items {
+		result = append(result, convert(item))
+	}
+	return
+}
+
+func (n *Node[T]) String() string {
+	/* } not the end */
+	return fmt.Sprintf("{%v}", n.Value)
+}
+
+func Escape(input string) string {
+	var b strings.Builder
+	for _, r := range input {
+		switch r {
+		case '{', closer:
+			b.WriteRune('\\')
+		case '\'':
+			b.WriteString(`\'{`)
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func Run(names []string) {
+	visit := func(name string) {
+		fmt.Println(normalize(name), struct{ A int }{A: 1})
+	}
+	for _, name := range names {
+		go func(n string) {
+			visit(n)
+		}(name)
+	}
+}
+
+func empty() interface{} { return map[string]struct{}{} }

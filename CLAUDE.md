@@ -22,6 +22,7 @@ cognitive-core/
 │   ├── hooks/               # Safety hooks (validate-bash, validate-read, etc.)
 │   ├── git-hooks/           # Git pre-commit checks (check-forbidden-chars)
 │   ├── agents/              # Agent definitions (.md with YAML frontmatter)
+│   ├── cc-steps/            # Script steps of the cc- agents (not installed yet)
 │   ├── skills/              # Skill definitions (SKILL.md + references/)
 │   ├── utilities/           # Health check, cleanup, update scripts
 │   └── templates/           # settings.json template
@@ -35,7 +36,7 @@ cognitive-core/
 ├── language-packs/          # Per-language configurations (11 languages)
 ├── database-packs/          # Per-database configurations (3 databases)
 ├── cicd/                    # CI/CD pipeline templates
-├── tests/                   # Test suites (39 suites, 3000+ assertions)
+├── tests/                   # Test suites (45 suites, 3000+ assertions)
 │   ├── suites/              # Individual test scripts
 │   └── lib/                 # Test helpers and assertions
 ├── install.sh               # Main installer (adapter-aware)

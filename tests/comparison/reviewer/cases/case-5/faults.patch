@@ -1,0 +1,185 @@
+diff --git a/.claude/hooks/_lib.sh b/.claude/hooks/_lib.sh
+index edfe2d3..e83bed7 100755
+--- a/.claude/hooks/_lib.sh
++++ b/.claude/hooks/_lib.sh
+@@ -230,12 +230,15 @@ _cc_security_log() {
+ 
+ # Version cache with mtime invalidation (#176)
+ # Stores in project-local .claude/cognitive-core/ (not /tmp)
++# Usage: _cc_version_cache_get <name> <source file>...
++# Prints nothing when the cache is missing, invalid, disabled or older than a source file.
+ _cc_version_cache_get() {
+     local cache_name="$1"
+-    local source_files="$2"
++    shift
+     local cache_dir="${CC_PROJECT_DIR}/.claude/cognitive-core"
+     local cache_file="${cache_dir}/.${cache_name}-version"
+ 
++    [ "${CC_VERSION_CACHE_ENABLED:-true}" = "true" ] || return 0
+     [ ! -f "$cache_file" ] && return 0
+ 
+     local cached
+@@ -245,7 +248,7 @@ _cc_version_cache_get() {
+     esac
+ 
+     local src
+-    for src in $source_files; do
++    for src in "$@"; do
+         if [ -f "${CC_PROJECT_DIR}/${src}" ] && [ "${CC_PROJECT_DIR}/${src}" -nt "$cache_file" ]; then
+             rm -f "$cache_file"
+             return 0
+diff --git a/.claude/hooks/angular-version-guard.sh b/.claude/hooks/angular-version-guard.sh
+index 78c5e4f..ea39209 100755
+--- a/.claude/hooks/angular-version-guard.sh
++++ b/.claude/hooks/angular-version-guard.sh
+@@ -54,7 +54,7 @@ NG_VERSION=$(_cc_version_cache_get "angular" "package.json")
+ if [ -z "$NG_VERSION" ]; then
+     NG_VERSION=0
+     if [ -f "${CC_PROJECT_DIR}/package.json" ]; then
+-        NG_VERSION=$(grep '"@angular/core"' "${CC_PROJECT_DIR}/package.json" 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
++        NG_VERSION=$(jq -r '(.dependencies + .devDependencies)["@angular/core"] // ""' "${CC_PROJECT_DIR}/package.json" 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
+         NG_VERSION=${NG_VERSION:-0}
+     fi
+     _cc_version_cache_set "angular" "$NG_VERSION"
+diff --git a/.claude/hooks/spring-boot-version-guard.sh b/.claude/hooks/spring-boot-version-guard.sh
+index 085686b..c64ad6e 100755
+--- a/.claude/hooks/spring-boot-version-guard.sh
++++ b/.claude/hooks/spring-boot-version-guard.sh
+@@ -59,19 +59,11 @@ SB_VERSION=$(_cc_version_cache_get "spring-boot" "pom.xml build.gradle build.gra
+ 
+ if [ -z "$SB_VERSION" ]; then
+     SB_VERSION=0
+-    if [ -f "${CC_PROJECT_DIR}/pom.xml" ]; then
+-        SB_VERSION=$(grep -A2 'spring-boot-starter-parent' "${CC_PROJECT_DIR}/pom.xml" 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
+-    fi
+-    if [ -z "$SB_VERSION" ] || [ "$SB_VERSION" = "0" ]; then
+-        if [ -f "${CC_PROJECT_DIR}/build.gradle" ]; then
+-            SB_VERSION=$(grep 'org.springframework.boot' "${CC_PROJECT_DIR}/build.gradle" 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
+-        fi
+-    fi
+-    if [ -z "$SB_VERSION" ] || [ "$SB_VERSION" = "0" ]; then
+-        if [ -f "${CC_PROJECT_DIR}/build.gradle.kts" ]; then
+-            SB_VERSION=$(grep 'org.springframework.boot' "${CC_PROJECT_DIR}/build.gradle.kts" 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
+-        fi
+-    fi
++    for _build_file in pom.xml build.gradle build.gradle.kts; do
++        [ -f "${CC_PROJECT_DIR}/${_build_file}" ] || continue
++        SB_VERSION=$(grep -E 'spring-boot-starter-parent|org\.springframework\.boot' "${CC_PROJECT_DIR}/${_build_file}" 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
++        [ -z "$SB_VERSION" ] || break
++    done
+     SB_VERSION=${SB_VERSION:-0}
+     _cc_version_cache_set "spring-boot" "$SB_VERSION"
+ fi
+diff --git a/cognitive-core.conf.example b/cognitive-core.conf.example
+index e83c29f..84c7019 100644
+--- a/cognitive-core.conf.example
++++ b/cognitive-core.conf.example
+@@ -77,6 +77,9 @@ CC_SKILLS="session-resume skill-sync code-review pre-commit fitness project-stat
+ #          validate-write post-edit-lint notify-complete
+ CC_HOOKS="setup-env compact-reminder validate-bash validate-read validate-fetch validate-write post-edit-lint notify-complete"
+ 
++# Cache the Angular / Spring Boot version found by the version guards: true|false
++CC_ENABLE_VERSION_CACHE="true"
++
+ # ===== COMPACT RULES =====
+ # Critical rules re-injected after context compaction (one per line)
+ # These are your project's "golden rules" that must survive compaction
+diff --git a/core/hooks/_lib.sh b/core/hooks/_lib.sh
+index edfe2d3..e83bed7 100755
+--- a/core/hooks/_lib.sh
++++ b/core/hooks/_lib.sh
+@@ -230,12 +230,15 @@ _cc_security_log() {
+ 
+ # Version cache with mtime invalidation (#176)
+ # Stores in project-local .claude/cognitive-core/ (not /tmp)
++# Usage: _cc_version_cache_get <name> <source file>...
++# Prints nothing when the cache is missing, invalid, disabled or older than a source file.
+ _cc_version_cache_get() {
+     local cache_name="$1"
+-    local source_files="$2"
++    shift
+     local cache_dir="${CC_PROJECT_DIR}/.claude/cognitive-core"
+     local cache_file="${cache_dir}/.${cache_name}-version"
+ 
++    [ "${CC_VERSION_CACHE_ENABLED:-true}" = "true" ] || return 0
+     [ ! -f "$cache_file" ] && return 0
+ 
+     local cached
+@@ -245,7 +248,7 @@ _cc_version_cache_get() {
+     esac
+ 
+     local src
+-    for src in $source_files; do
++    for src in "$@"; do
+         if [ -f "${CC_PROJECT_DIR}/${src}" ] && [ "${CC_PROJECT_DIR}/${src}" -nt "$cache_file" ]; then
+             rm -f "$cache_file"
+             return 0
+diff --git a/core/hooks/angular-version-guard.sh b/core/hooks/angular-version-guard.sh
+index 78c5e4f..ea39209 100755
+--- a/core/hooks/angular-version-guard.sh
++++ b/core/hooks/angular-version-guard.sh
+@@ -54,7 +54,7 @@ NG_VERSION=$(_cc_version_cache_get "angular" "package.json")
+ if [ -z "$NG_VERSION" ]; then
+     NG_VERSION=0
+     if [ -f "${CC_PROJECT_DIR}/package.json" ]; then
+-        NG_VERSION=$(grep '"@angular/core"' "${CC_PROJECT_DIR}/package.json" 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
++        NG_VERSION=$(jq -r '(.dependencies + .devDependencies)["@angular/core"] // ""' "${CC_PROJECT_DIR}/package.json" 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
+         NG_VERSION=${NG_VERSION:-0}
+     fi
+     _cc_version_cache_set "angular" "$NG_VERSION"
+diff --git a/core/hooks/spring-boot-version-guard.sh b/core/hooks/spring-boot-version-guard.sh
+index 085686b..c64ad6e 100755
+--- a/core/hooks/spring-boot-version-guard.sh
++++ b/core/hooks/spring-boot-version-guard.sh
+@@ -59,19 +59,11 @@ SB_VERSION=$(_cc_version_cache_get "spring-boot" "pom.xml build.gradle build.gra
+ 
+ if [ -z "$SB_VERSION" ]; then
+     SB_VERSION=0
+-    if [ -f "${CC_PROJECT_DIR}/pom.xml" ]; then
+-        SB_VERSION=$(grep -A2 'spring-boot-starter-parent' "${CC_PROJECT_DIR}/pom.xml" 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
+-    fi
+-    if [ -z "$SB_VERSION" ] || [ "$SB_VERSION" = "0" ]; then
+-        if [ -f "${CC_PROJECT_DIR}/build.gradle" ]; then
+-            SB_VERSION=$(grep 'org.springframework.boot' "${CC_PROJECT_DIR}/build.gradle" 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
+-        fi
+-    fi
+-    if [ -z "$SB_VERSION" ] || [ "$SB_VERSION" = "0" ]; then
+-        if [ -f "${CC_PROJECT_DIR}/build.gradle.kts" ]; then
+-            SB_VERSION=$(grep 'org.springframework.boot' "${CC_PROJECT_DIR}/build.gradle.kts" 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
+-        fi
+-    fi
++    for _build_file in pom.xml build.gradle build.gradle.kts; do
++        [ -f "${CC_PROJECT_DIR}/${_build_file}" ] || continue
++        SB_VERSION=$(grep -E 'spring-boot-starter-parent|org\.springframework\.boot' "${CC_PROJECT_DIR}/${_build_file}" 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
++        [ -z "$SB_VERSION" ] || break
++    done
+     SB_VERSION=${SB_VERSION:-0}
+     _cc_version_cache_set "spring-boot" "$SB_VERSION"
+ fi
+diff --git a/docs/CONFIGURATION.md b/docs/CONFIGURATION.md
+index 2d073d2..6328a14 100644
+--- a/docs/CONFIGURATION.md
++++ b/docs/CONFIGURATION.md
+@@ -94,6 +94,7 @@ Available skills: `session-resume`, `session-sync`, `code-review`, `pre-commit`,
+ | Variable | Type | Default | Description |
+ |----------|------|---------|-------------|
+ | `CC_HOOKS` | string | `"setup-env compact-reminder validate-bash validate-read validate-fetch validate-write post-edit-lint notify-complete"` | Space-separated hook names to enable |
++| `CC_ENABLE_VERSION_CACHE` | bool | `"true"` | Cache the Angular / Spring Boot version found by the version guards. The cache is renewed when a build file changes. Set to `"false"` to detect the version on every edit |
+ 
+ Available hooks: `setup-env`, `compact-reminder`, `validate-bash`, `validate-read`, `validate-write`, `validate-fetch`, `post-edit-lint`, `notify-complete`
+ 
+diff --git a/update.sh b/update.sh
+index 8beb553..2ac482c 100755
+--- a/update.sh
++++ b/update.sh
+@@ -338,6 +338,10 @@ info "Updated version manifest."
+ # ---- Make scripts executable ----
+ find "${CLAUDE_DIR}/hooks" -name "*.sh" -exec chmod +x {} \; 2>/dev/null || true
+ 
++# ---- Version cache ----
++# Updated guards may detect versions differently, so let them detect again.
++rm -f "${CLAUDE_DIR}/cognitive-core/"*-version
++
+ # ---- Adapter-specific cleanup ----
+ # Remove orphaned .claude/commands/ stubs that cause duplicate skill entries (#147).
+ # Claude Code auto-discovers skills from SKILL.md frontmatter; command stubs are redundant.

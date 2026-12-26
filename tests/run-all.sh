@@ -55,6 +55,12 @@ suite_pretty_name() {
         35-runner-selection.sh) echo "Runner Selection" ;;
         36-zsh-sourcing.sh) echo "zsh Sourcing" ;;
         39-delegate.sh) echo "Delegate Skill" ;;
+        40-cc-steps.sh) echo "Script Steps of cc- Agents" ;;
+        41-cc-measure.sh) echo "Measure Step of cc- Agents" ;;
+        42-cc-verify.sh) echo "Verify and Report Steps of cc- Agents" ;;
+        43-cc-judge.sh) echo "Judge Step of cc- Agents" ;;
+        44-cc-languages.sh) echo "Languages of cc- Agents" ;;
+        45-cc-commands.sh) echo "Commands of cc- Agents" ;;
         *) echo "$1" ;;
     esac
 }

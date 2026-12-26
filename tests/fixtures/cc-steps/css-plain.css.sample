@@ -1,0 +1,38 @@
+@charset "UTF-8";
+
+:root {
+  --color-primary: #0a5c8f;
+  --space: 1rem;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+.card {
+  padding: var(--space);
+  border: 1px solid #ddd;
+  border-radius: 4px;
+}
+
+.card__title,
+.card__subtitle {
+  margin-top: 0;
+  color: var(--color-primary);
+}
+
+.button:hover {
+  opacity: 0.8;
+}
+
+@media (max-width: 600px) {
+  .card {
+    padding: 0.5rem;
+  }
+
+  .card__title {
+    font-size: 1.1rem;
+  }
+}

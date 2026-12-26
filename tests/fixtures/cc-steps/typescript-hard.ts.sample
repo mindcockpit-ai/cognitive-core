@@ -1,0 +1,63 @@
+type Handler<T extends { id: string } = { id: string }> = (value: T) => void;
+
+export enum Brace {
+  Open = '{',
+  Close = '}',
+}
+
+export async function load<T>(url: string): Promise<{ data: T; status: number }> {
+  const response = await fetch(url);
+  const data = (await response.json()) as T;
+  return { data, status: response.status };
+}
+
+export function pick<
+  T extends Record<string, unknown>,
+  K extends keyof T = keyof T,
+>(
+  source: T,
+  keys: K[] = [],
+): { [P in K]: T[P] } {
+  const out = {} as { [P in K]: T[P] };
+  keys.forEach((key) => {
+    out[key] = source[key];
+  });
+  return out;
+}
+
+export abstract class Store<T extends { id: string }> implements Iterable<T> {
+  protected items: T[] = [];
+  private pattern: RegExp = /[/{]}?/;
+
+  constructor(private readonly name: string) {}
+
+  add(item: T): this;
+  add(item: T, index: number): this;
+  add(item: T, index?: number): this {
+    this.items.splice(index ?? this.items.length, 0, item);
+    return this;
+  }
+
+  *[Symbol.iterator](): Iterator<T> {
+    yield* this.items;
+  }
+
+  public static isEmpty(store: { items: unknown[] }): store is { items: [] } {
+    return store.items.length === 0;
+  }
+
+  describe(): `${string}}` {
+    const label = `store ${this.name} { ${this.items.map((i) => `<${i.id}>`).join(', ')} }`;
+    return `${label}}`;
+  }
+
+  protected abstract validate(item: T): boolean;
+}
+
+export const createHandler = <T extends { id: string },>(
+  sink: T[],
+): Handler<T> => {
+  return function (value: T): void {
+    sink.push(value);
+  };
+};

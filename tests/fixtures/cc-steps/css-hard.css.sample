@@ -1,0 +1,57 @@
+@import url("theme{1}.css");
+
+/* .ghost { color: red; } */
+.quote::before {
+  content: "}";
+  color: #333;
+}
+
+a[href$="{id}"],
+a[data-label='}'] > span:not(.x),
+ul li + li ~ li
+{
+  background: url("data:image/svg+xml;utf8,<svg>{}</svg>");
+}
+
+.escaped\{name {
+  width: calc(100% - (2 * var(--gap, 4px)));
+}
+
+@font-face {
+  font-family: "Brace}Font";
+  src: url(fonts/brace.woff2) format("woff2");
+}
+
+@supports (display: grid) {
+  @media screen and (min-width: 40em) and (orientation: landscape) {
+    .grid {
+      display: grid;
+      grid-template-areas:
+        "head head"
+        "side main";
+    }
+    /* } */
+  }
+
+  .flex { display: flex; }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  50% { opacity: 0.5; }
+  to {
+    opacity: 1;
+  }
+}
+
+.nest {
+  color: blue;
+
+  & .child {
+    color: green;
+  }
+
+  margin: 0;
+}
