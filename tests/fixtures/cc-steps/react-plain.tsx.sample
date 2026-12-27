@@ -1,0 +1,49 @@
+import { useEffect, useState, type ChangeEvent } from 'react';
+
+interface Product {
+  id: number;
+  title: string;
+  price: number;
+}
+
+interface Props {
+  products: Product[];
+  onSelect: (id: number) => void;
+}
+
+function formatPrice(price: number): string {
+  return `${price.toFixed(2)} EUR`;
+}
+
+export function ProductList({ products, onSelect }: Props) {
+  const [query, setQuery] = useState('');
+  const [count, setCount] = useState(0);
+
+  useEffect(() => {
+    setCount(products.length);
+  }, [products]);
+
+  const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
+    setQuery(event.target.value);
+  };
+
+  const visible = products.filter((product) =>
+    product.title.includes(query),
+  );
+
+  return (
+    <section>
+      <input value={query} onChange={handleChange} />
+      <p>{count} products</p>
+      <ul>
+        {visible.map((product) => (
+          <li key={product.id} onClick={() => onSelect(product.id)}>
+            {product.title} - {formatPrice(product.price)}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export default ProductList;

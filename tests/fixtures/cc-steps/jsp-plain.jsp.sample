@@ -1,0 +1,31 @@
+<%@ page language="java" contentType="text/html; charset=UTF-8" %>
+<%@ page import="java.util.List" %>
+<%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Orders</title>
+</head>
+<body>
+  <h1>Orders</h1>
+  <%
+    List<String> orders = (List<String>) request.getAttribute("orders");
+    int count = orders == null ? 0 : orders.size();
+  %>
+  <p>Number of orders: <%= count %></p>
+  <table>
+    <tr>
+      <th>Order</th>
+    </tr>
+    <c:forEach var="order" items="${orders}">
+      <tr>
+        <td><c:out value="${order}" /></td>
+      </tr>
+    </c:forEach>
+  </table>
+  <% if (count == 0) { %>
+    <p>No orders yet.</p>
+  <% } %>
+  <jsp:include page="footer.jsp" />
+</body>
+</html>

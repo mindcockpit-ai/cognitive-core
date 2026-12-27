@@ -1,0 +1,67 @@
+'use strict';
+
+const CLOSING = /}/g;
+const OPENERS = /[/{]/;
+
+function escapeBraces(text) {
+  const cleaned = text.replace(CLOSING, '\\}').replace(/\/*{/g, "{{");
+  return cleaned;
+}
+
+function render(items, options = { indent: '}', open: "{" })
+{
+  const lines = items.map((item) => {
+    return `- ${item.name}: ${item.tags.length ? `[${item.tags.join(`}${options.indent}`)}]` : '{}'}`;
+  });
+  return lines.join('\n');
+}
+
+const half = (total) => total / 2 / 1; // } not a regex
+
+function isBlock(line) {
+  if (line) /^\s*[{}]\s*$/.test(line);
+  /* function ghost() { */
+  return OPENERS.test(line);
+}
+
+class Reader {
+  #buffer = '';
+  handlers = {};
+
+  constructor(source,
+              { encoding = 'utf8', trim = true } = {}) {
+    this.source = source;
+    this.encoding = encoding;
+    this.trim = trim;
+  }
+
+  onData = (chunk) => {
+    this.#buffer += chunk;
+  };
+
+  *lines() {
+    yield* this.#buffer.split(/\r?\n/);
+  }
+
+  static async from(path) {
+    switch (typeof path) {
+      case 'string':
+        return new Reader(path);
+      default:
+        throw new TypeError(`bad path: ${JSON.stringify({ path })}`);
+    }
+  }
+}
+
+const api = {
+  start(port) {
+    function banner() {
+      return "listening on {" + port + "}";
+    }
+    return banner();
+  },
+};
+
+setTimeout(() => {
+  api.start(0);
+}, 10);

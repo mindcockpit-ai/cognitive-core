@@ -1,0 +1,46 @@
+export interface Account {
+  id: string;
+  balance: number;
+  active: boolean;
+}
+
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
+
+export class Ledger {
+  private readonly accounts = new Map<string, Account>();
+
+  constructor(initial: Account[] = []) {
+    for (const account of initial) {
+      this.accounts.set(account.id, account);
+    }
+  }
+
+  find(id: string): Account | undefined {
+    return this.accounts.get(id);
+  }
+
+  deposit(id: string, amount: number): Result<number> {
+    const account = this.find(id);
+    if (!account) {
+      return { ok: false, error: `unknown account ${id}` };
+    }
+    account.balance += amount;
+    return { ok: true, value: account.balance };
+  }
+
+  get total(): number {
+    let sum = 0;
+    this.accounts.forEach((account) => {
+      sum += account.balance;
+    });
+    return sum;
+  }
+}
+
+export function formatBalance(account: Account): string {
+  return account.balance.toFixed(2);
+}
+
+export const activeOnly = (accounts: Account[]): Account[] => {
+  return accounts.filter((account) => account.active);
+};

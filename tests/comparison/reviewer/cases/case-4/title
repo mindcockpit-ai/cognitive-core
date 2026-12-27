@@ -1,0 +1,1 @@
+fix(install): escape config values used as sed replacements

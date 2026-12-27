@@ -68,7 +68,7 @@ CC_SPECIALIST_MODEL="sonnet"
 # Options: session-resume session-sync skill-sync code-review pre-commit fitness
 #          project-status project-board acceptance-verification workflow-analysis
 #          test-scaffold tech-intel workspace-monitor ctf-pentesting security-baseline
-#          lint-debt smoke-test delegate
+#          lint-debt smoke-test delegate cc-review
 CC_SKILLS="session-resume skill-sync code-review pre-commit fitness project-status"
 
 # ===== HOOKS =====
@@ -300,6 +300,20 @@ CC_DELEGATE_MAX_PRICE="0.25"
 CC_DELEGATE_MAX_TURNS="3"
 CC_DELEGATE_MAX_TOKENS="200000"
 CC_DELEGATE_MAX_SECONDS="120"
+
+# ===== FINAL REVIEW =====
+# Reviewer for the final review before a merge: code-standards-reviewer|cc-reviewer
+# cc-reviewer needs cc-review in CC_SKILLS and the client "claude"
+CC_REVIEWER="code-standards-reviewer"
+# Used by the cc-review skill, read from the main branch: a change to these
+# settings counts after its merge
+# Full model id, empty = the tested default
+CC_REVIEW_MODEL=""
+# Limit per review in dollars, at most 20
+CC_REVIEW_BUDGET="2"
+# Run lint and tests of the branch in throwaway copies: true|false
+# They run with your rights and network. Never where a production database is reachable
+CC_REVIEW_RUN_TOOLS="false"
 
 # ===== AIDER SETTINGS (only used when CC_PLATFORM=aider) =====
 # Ollama model name for Aider

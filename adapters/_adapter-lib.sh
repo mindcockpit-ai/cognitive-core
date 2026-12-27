@@ -88,6 +88,8 @@ _adapter_install_skill() {
     local source_dir="$1" skill_name="$2"
     mkdir -p "${CC_INSTALL_DIR}/skills/${skill_name}"
     cp -R "${source_dir}/"* "${CC_INSTALL_DIR}/skills/${skill_name}/" 2>/dev/null || true
+    # Compiled files of a source checkout do not belong into a project
+    find "${CC_INSTALL_DIR}/skills/${skill_name}" -type d -name __pycache__ -prune -exec rm -rf {} +
 }
 
 _adapter_generate_settings() {

@@ -1,0 +1,50 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Example.Billing;
+
+public class Invoice
+{
+    private readonly List<decimal> _lines = new();
+
+    public Invoice(string number)
+    {
+        Number = number;
+    }
+
+    public string Number { get; }
+
+    public void AddLine(decimal amount)
+    {
+        if (amount < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(amount));
+        }
+        _lines.Add(amount);
+    }
+
+    public decimal Total()
+    {
+        return _lines.Sum();
+    }
+
+    public override string ToString()
+    {
+        return $"{Number}: {Total():0.00}";
+    }
+}
+
+public static class InvoiceReport
+{
+    public static IEnumerable<string> Overdue(IEnumerable<Invoice> invoices)
+    {
+        foreach (var invoice in invoices)
+        {
+            if (invoice.Total() > 0)
+            {
+                yield return invoice.ToString();
+            }
+        }
+    }
+}

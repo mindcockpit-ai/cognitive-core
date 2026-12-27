@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CLOSER='}'
+PATTERN="^\{.*\}$"
+
+usage() {
+    cat <<'EOF_USAGE'
+usage: tool { file }
+}
+ghost() {
+EOF_USAGE
+}
+
+function strip_braces {
+    local value="${1:-}"
+    value="${value//\{/}"
+    value="${value//\}/}"
+    echo "${value#"${CLOSER}"}"   # }
+}
+
+classify()
+{
+    case "$1" in
+        \{*) echo "open" ;;
+        *"}") echo "close" ;;
+        (x) echo "x" ;;
+        *) echo "other $(( ${#1} + 1 ))" ;;
+    esac
+}
+
+in_subshell() (
+    cd /
+    echo "$(printf '%s' ")")"
+)
+
+outer() {
+    inner() {
+        echo $'it\'s }'
+    }
+    if [[ "$1" =~ $PATTERN ]]; then
+        inner
+    fi
+    { echo "group"; echo "two"; } >&2
+}
+
+one_line() { echo "${1:-\}}"; }
+
+strip_braces "{a}"
+items=(one two)
+for item in "${items[@]}"; do
+    classify "$item"
+done

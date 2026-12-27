@@ -1,0 +1,62 @@
+import asyncio
+import functools
+import re
+
+CLOSING = re.compile(r"[)}\]]")
+TEMPLATE = """
+def ghost():
+    pass
+"""
+
+
+def retry(times=3, *, on=(ValueError,
+                          KeyError)):
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            for _ in range(times - 1):
+                try:
+                    return func(*args, **kwargs)
+                except on:
+                    pass
+            return func(*args, **kwargs)
+        return wrapper
+    return decorator
+
+
+class Outer:
+    """Docstring with code:
+
+def fake():
+    """
+
+    class Inner:
+        limit = {
+            "a": 1,
+}
+
+    @retry(times=2,
+           on=(OSError,))
+    async def fetch(
+        self,
+        key: str = ")",
+    ) -> dict[str, int]:
+        await asyncio.sleep(0)
+        text = f"{key!r} {{ {self.Inner.limit['a']} }}"
+        total = sum([
+1, 2])
+# a comment in column one
+        return {text: total}
+
+    @property
+    def name(self): return "def x():"
+
+    def split(self, text):
+        parts = CLOSING.split(text) \
++ []
+
+        return parts
+
+
+async def main():
+    print(await Outer().fetch())

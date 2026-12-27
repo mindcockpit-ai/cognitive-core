@@ -1,0 +1,32 @@
+{
+  "case": "case-2",
+  "agent": "cc-reviewer",
+  "status": "valid",
+  "reason": "",
+  "date": "2026-12-26",
+  "model_requested": "claude-sonnet-5-6",
+  "models_used": [
+    "claude-sonnet-5-6"
+  ],
+  "client": "2.1.358 (Claude Code)",
+  "steps_tree": "ef75031dc2c6f41723c1ea13020a05670b67ebd9",
+  "tokens": {
+    "input": 2,
+    "output": 3324,
+    "cache_read": 1019,
+    "cache_creation": 13078
+  },
+  "cost_usd": 0.0856579,
+  "budget_usd": 0.5,
+  "seconds": 66,
+  "ai_seconds": 21,
+  "calls": 1,
+  "verdict": "changes_needed",
+  "counts": {
+    "error": 3,
+    "warning": 2,
+    "info": 0,
+    "positive": 2,
+    "unconfirmed": 0
+  }
+}

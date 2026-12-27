@@ -87,7 +87,18 @@ DATABASE_URL=sqlite:///dev.db
 |----------|------|---------|-------------|
 | `CC_SKILLS` | string | `"session-resume code-review pre-commit fitness project-status"` | Space-separated skill names to install |
 
-Available skills: `session-resume`, `session-sync`, `code-review`, `pre-commit`, `fitness`, `project-status`, `workflow-analysis`, `test-scaffold`, `tech-intel`, `security-baseline`, `secrets-setup`, `skill-sync`, `project-board`, `workspace-monitor`, `acceptance-verification`, `ctf-pentesting`
+Available skills: `session-resume`, `session-sync`, `code-review`, `pre-commit`, `fitness`, `project-status`, `workflow-analysis`, `test-scaffold`, `tech-intel`, `security-baseline`, `secrets-setup`, `skill-sync`, `project-board`, `workspace-monitor`, `acceptance-verification`, `ctf-pentesting`, `delegate`, `cc-review`
+
+### Final Review
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `CC_REVIEWER` | enum | `"code-standards-reviewer"` | Final reviewer before a merge. Options: `code-standards-reviewer`, `cc-reviewer` (skill `/cc-review`, needs `cc-review` in `CC_SKILLS` and the client `claude`) |
+| `CC_REVIEW_MODEL` | string | tested default | Full model id for `/cc-review` |
+| `CC_REVIEW_BUDGET` | number | `"2"` | Limit per review in USD, at most 20 |
+| `CC_REVIEW_RUN_TOOLS` | bool | `"false"` | Let `/cc-review` run lint and tests of the branch. They run with your rights and network |
+
+The three `CC_REVIEW_*` settings and `CC_DELEGATE_DENY` are read from the main branch, so a change cannot weaken its own review. Projects whose `CLAUDE.md` still names `code-standards-reviewer` as mandatory hear about another reviewer at session start (Claude Code only; on other platforms edit the line by hand).
 
 ### Hooks
 

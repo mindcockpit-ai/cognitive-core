@@ -1,0 +1,25 @@
+{
+  "case": "case-6",
+  "agent": "code-standards-reviewer",
+  "status": "valid",
+  "reason": "",
+  "date": "2026-12-26",
+  "model_requested": "claude-sonnet-5-6",
+  "models_used": [
+    "claude-sonnet-5-6"
+  ],
+  "client": "2.1.358 (Claude Code)",
+  "agent_file": "bb2ac470db5c41580f97acf96153a8c654e122bf",
+  "tokens": {
+    "input": 20,
+    "output": 6012,
+    "cache_read": 320712,
+    "cache_creation": 29790
+  },
+  "cost_usd": 0.2113912,
+  "budget_usd": 3,
+  "seconds": 846,
+  "ai_seconds": 45,
+  "turns": 11,
+  "refused_calls": []
+}

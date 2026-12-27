@@ -1,0 +1,52 @@
+'use strict';
+
+const DEFAULT_LIMIT = 10;
+
+function clamp(value, low, high) {
+  return Math.min(Math.max(value, low), high);
+}
+
+class TaskQueue {
+  constructor(limit = DEFAULT_LIMIT) {
+    this.limit = limit;
+    this.items = [];
+  }
+
+  push(task) {
+    if (this.items.length >= this.limit) {
+      return false;
+    }
+    this.items.push(task);
+    return true;
+  }
+
+  get size() {
+    return this.items.length;
+  }
+
+  async drain() {
+    while (this.items.length > 0) {
+      const task = this.items.shift();
+      await task();
+    }
+  }
+
+  static create(limit) {
+    return new TaskQueue(clamp(limit, 1, 100));
+  }
+}
+
+const describe = (queue) => {
+  return `${queue.size} of ${queue.limit} tasks`;
+};
+
+async function runAll(tasks) {
+  const queue = TaskQueue.create(tasks.length);
+  tasks.forEach((task) => {
+    queue.push(task);
+  });
+  await queue.drain();
+  return describe(queue);
+}
+
+module.exports = { TaskQueue, runAll };

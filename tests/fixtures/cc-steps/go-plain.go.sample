@@ -1,0 +1,46 @@
+package store
+
+import (
+	"errors"
+	"sort"
+	"sync"
+)
+
+var ErrNotFound = errors.New("not found")
+
+// Store is a small in-memory key value store.
+type Store struct {
+	mu     sync.RWMutex
+	values map[string]string
+}
+
+func New() *Store {
+	return &Store{values: make(map[string]string)}
+}
+
+func (s *Store) Set(key, value string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.values[key] = value
+}
+
+func (s *Store) Get(key string) (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	value, ok := s.values[key]
+	if !ok {
+		return "", ErrNotFound
+	}
+	return value, nil
+}
+
+func (s *Store) Keys() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	keys := make([]string, 0, len(s.values))
+	for key := range s.values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}

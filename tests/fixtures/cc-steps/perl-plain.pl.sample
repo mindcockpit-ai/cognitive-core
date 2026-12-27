@@ -1,0 +1,38 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+
+my %totals;
+
+sub parse_line {
+    my ($line) = @_;
+    chomp $line;
+    my ($name, $value) = split /\s*=\s*/, $line, 2;
+    return ($name, $value);
+}
+
+sub add_total {
+    my ($name, $value) = @_;
+    $totals{$name} += $value;
+    return $totals{$name};
+}
+
+sub report {
+    my @lines;
+    for my $name (sort keys %totals) {
+        push @lines, sprintf("%-10s %d", $name, $totals{$name});
+    }
+    return join("\n", @lines);
+}
+
+sub main {
+    while (my $line = <STDIN>) {
+        my ($name, $value) = parse_line($line);
+        next unless defined $value;
+        add_total($name, $value);
+    }
+    print report(), "\n";
+    return 0;
+}
+
+exit main();

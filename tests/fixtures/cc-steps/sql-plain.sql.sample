@@ -1,0 +1,35 @@
+-- Schema for a small order system.
+
+CREATE TABLE customers (
+    id          SERIAL PRIMARY KEY,
+    name        VARCHAR(100) NOT NULL,
+    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE orders (
+    id          SERIAL PRIMARY KEY,
+    customer_id INTEGER NOT NULL REFERENCES customers (id),
+    amount      NUMERIC(10, 2) NOT NULL,
+    status      VARCHAR(20) DEFAULT 'open'
+);
+
+CREATE INDEX idx_orders_customer
+    ON orders (customer_id);
+
+CREATE VIEW open_orders AS
+SELECT o.id,
+       c.name,
+       o.amount
+FROM orders o
+JOIN customers c ON c.id = o.customer_id
+WHERE o.status = 'open';
+
+INSERT INTO customers (name)
+VALUES ('Example Customer');
+
+CREATE FUNCTION order_total(p_customer INTEGER)
+RETURNS NUMERIC AS $$
+    SELECT COALESCE(SUM(amount), 0)
+    FROM orders
+    WHERE customer_id = p_customer;
+$$ LANGUAGE sql;

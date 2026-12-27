@@ -144,7 +144,7 @@ Before delegating to an agent:
 - [ ] Identified the right specialist (see AGENTS_README.md routing table)
 - [ ] Defined clear scope and expected deliverable
 - [ ] Verified agent has necessary tool access (check `disallowedTools`)
-- [ ] Code review scheduled after implementation (code-standards-reviewer is MANDATORY)
+- [ ] Code review scheduled after implementation (final review by the reviewer from `CC_REVIEWER` is MANDATORY)
 
 ### Context Budget
 

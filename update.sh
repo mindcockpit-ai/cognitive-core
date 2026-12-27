@@ -665,7 +665,7 @@ elif [ -d "${CC_INSTALL_DIR}/skills" ]; then
             [ -x "${skill_src}/${rel}" ] && chmod +x "$dest"
             info "  NEW (skill file): skills/${skill_name}/${rel}"
             NEW_FILES=$((NEW_FILES + 1))
-        done < <(cd "$skill_src" && find . -name '.*' ! -name . -prune -o -type f -print | sed 's|^\./||' | sort)
+        done < <(cd "$skill_src" && find . \( -name '.*' ! -name . -o -name __pycache__ \) -prune -o -type f -print | sed 's|^\./||' | sort)
     done
 fi
 

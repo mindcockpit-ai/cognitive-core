@@ -266,7 +266,7 @@ else
     echo ""
     info "Available skills: session-resume session-sync skill-sync code-review pre-commit fitness"
     info "                  project-status project-board acceptance-verification workflow-analysis test-scaffold"
-    info "                  tech-intel workspace-monitor ctf-pentesting security-baseline lint-debt smoke-test delegate"
+    info "                  tech-intel workspace-monitor ctf-pentesting security-baseline lint-debt smoke-test delegate cc-review"
     prompt_default CC_SKILLS "Skills to install" "session-resume skill-sync code-review pre-commit fitness project-status project-board acceptance-verification security-baseline"
 
     # Hooks
@@ -734,7 +734,7 @@ acts as the central orchestrator, delegating to specialist agents based on task 
 3. Delegates to appropriate specialist(s) with clear scope
 4. Specialist completes work and reports back
 5. Coordinator synthesizes results
-6. **code-standards-reviewer** performs final quality gate (**MANDATORY** for code changes)
+6. The **final reviewer** performs the final quality gate (**MANDATORY** for code changes)
 
 ## Escalation Paths
 
@@ -748,13 +748,16 @@ Any agent blocked or needs cross-cutting work     -> project-coordinator
 
 ## Mandatory Quality Gate
 
-Every code change MUST include a code-standards-reviewer pass before completion:
+Every code change MUST pass the final review before completion. The reviewer is set by
+`CC_REVIEWER` in `cognitive-core.conf`: `code-standards-reviewer` (default, also when it is
+not set) is the agent of that name, `cc-reviewer` is the skill `/cc-review`. When the
+configured reviewer is missing or gives no result, say so and do not use the other one.
 
 ```
 [ ] Implementation tasks...
 [ ] Unit tests (test-specialist)
 [ ] Integration tests (test-specialist)
-[ ] Code Standards Review (code-standards-reviewer) ← MANDATORY
+[ ] Final review (reviewer from CC_REVIEWER) ← MANDATORY
 [ ] Automated lint verification ← MANDATORY
 [ ] Documentation update
 ```

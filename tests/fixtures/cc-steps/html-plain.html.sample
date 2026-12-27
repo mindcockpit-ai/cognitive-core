@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Counter</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      margin: 2rem;
+    }
+
+    .count {
+      font-size: 2rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>Counter</h1>
+  <p class="count" id="count">0</p>
+  <button id="add">Add</button>
+  <button id="reset">Reset</button>
+  <script>
+    let value = 0;
+
+    function show() {
+      document.getElementById('count').textContent = value;
+    }
+
+    function add() {
+      value += 1;
+      show();
+    }
+
+    const reset = () => {
+      value = 0;
+      show();
+    };
+
+    document.getElementById('add').addEventListener('click', add);
+    document.getElementById('reset').addEventListener('click', reset);
+  </script>
+</body>
+</html>

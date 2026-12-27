@@ -1,0 +1,27 @@
+{
+  "case": "case-4",
+  "agent": "code-standards-reviewer",
+  "status": "valid",
+  "reason": "",
+  "date": "2026-12-26",
+  "model_requested": "claude-sonnet-5-6",
+  "models_used": [
+    "claude-sonnet-5-6"
+  ],
+  "client": "2.1.358 (Claude Code)",
+  "agent_file": "bb2ac470db5c41580f97acf96153a8c654e122bf",
+  "tokens": {
+    "input": 12,
+    "output": 10557,
+    "cache_read": 194106,
+    "cache_creation": 56903
+  },
+  "cost_usd": 0.35261659999999995,
+  "budget_usd": 3,
+  "seconds": 741,
+  "ai_seconds": 69,
+  "turns": 12,
+  "refused_calls": [
+    "cd .\nT=$(mktemp -d); mkdir -p \"$T/.claude\"\ncat > \"$T/run.sh\" <<'EOF'\nset -euo pipefail\nR=.\ninfo(){ :; }; warn(){ echo \"WARN $*\"; }\nsource \"$R/adapters/_adapter-lib.sh\"\nsource \"$R/adapters/claude/adapter.sh\"\nEOF\necho \"=== settings.json generation per value\"\nfor v in 'plain' './gradlew check' 'a || b' 'a && b' 'echo \"hi\"' 'grep a\\.b' $'x\\ny' $'x\\ty'; do\n  rm -f \"$T/.claude/settings.json\"\n  out=$(V=\"$v\" T=\"$T\" bash -c 'source $T/run.sh; SCRIPT_DIR=$R CC_INSTALL_DIR=$T/.claude CC_LINT_COMMAND=\"$V\" _adapter_generate_settings \"$T\"' 2>&1); rc=$?\n  printf '%q rc=%s size=%s %s\\n' \"$v\" \"$rc\" \"$(stat -c %s \"$T/.claude/settings.json\" 2>/dev/null)\" \"$out\"\n  V=\"$v\" python3 -I - \"$T/.claude/settings.json\" <<'EOF'\nimport json,sys,os\ntry: d=json.load(open(sys.argv[1]))\nexcept Exception as e: print(\"   INVALID JSON:\",e); sys.exit()\ndef walk(o):\n    if isinstance(o,dict):\n        for k,x in o.items():\n            if 'LINT' in k: print(\"   \",k,repr(x),\"OK\" if x==os.environ['V'] else \"MISMATCH\")\n            walk(x)\n    elif isinstance(o,list):\n        for x in o: walk(x)\nwalk(d)\nEOF\ndone\necho \"=== CLAUDE.md generation\"\ngrep -n '_adapter_generate_project_readme()' -A14 adapters/claude/adapter.sh | head -20\nP=$(mktemp -d); T=\"$T\" P=\"$P\" bash -c 'source $T/run.sh; SCRIPT_DIR=$R CC_INSTALL_DIR=$P/.claude CC_PROJECT_NAME=x CC_PROJECT_DESCRIPTION=d CC_ORG=o CC_LANGUAGE=l CC_ARCHITECTURE=a CC_DATABASE=none CC_MAIN_BRANCH=main CC_TEST_COMMAND=\"bash tests/run-all.sh\" CC_LINT_COMMAND=\"./mvnw -q && echo a | cat\" _adapter_generate_project_readme \"$P\"'\ngrep -rh 'Command\\*\\*' \"$P\"\necho \"=== installed-layout hook\"\nH=$(mktemp -d); mkdir -p \"$H/.claude/hooks\"; cp core/hooks/setup-env.sh core/hooks/_lib.sh \"$H/.claude/hooks/\"\nprintf 'CC_PROJECT_NAME=x\\nCC_ENV_VARS=\"export FOO=${PROJECT_DIR}/bin\"\\n' | sed 's/\\${PROJECT_DIR}/\\\\${PROJECT_DIR}/' > \"$H/cognitive-core.conf\"\ncp \"$H/cognitive-core.conf\" \"$H/.claude/\"\n(cd \"$H\" && echo '{}' | CLAUDE_PROJECT_DIR=\"$H\" CLAUDE_ENV_FILE=\"$H/env\" bash .claude/hooks/setup-env.sh; echo \"rc=$?\"; echo \"env file:\"; cat \"$H/env\")"
+  ]
+}

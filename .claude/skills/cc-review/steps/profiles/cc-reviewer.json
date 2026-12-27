@@ -1,0 +1,28 @@
+{
+  "profile": "cc-reviewer",
+  "questions": [
+    {"id": "Q9", "text": "Open question, answer it first: which problems do you see? List every one."},
+    {"id": "Q1", "text": "Errors: can it fail, and is the failure handled?"},
+    {"id": "Q2", "text": "Standards: which numbered rule is broken?"},
+    {"id": "Q3", "text": "Structure: is code in the wrong layer?"},
+    {"id": "Q4", "text": "Tests and documents: are they there, and do they still fit?"},
+    {"id": "Q5", "text": "Performance: is something clearly slow?"},
+    {"id": "Q6", "text": "Simplicity: what could be left out?"},
+    {"id": "Q7", "text": "Positives: what was done well?"},
+    {"id": "Q8", "text": "Correctness: does it do what it says? Where does it do too much, where too little?"}
+  ],
+  "limits": {
+    "package_bytes": 40000,
+    "rules_other_bytes": 6000,
+    "block_lines": 150,
+    "test_block_lines": 60,
+    "context_lines": 8,
+    "links_per_rule": 10,
+    "links_bytes": 15000,
+    "tests_parallel": 4,
+    "test_seconds": 300,
+    "measure_seconds": 360,
+    "tool_output_bytes": 3000,
+    "tools_bytes": 8000
+  }
+}

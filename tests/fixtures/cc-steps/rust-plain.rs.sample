@@ -1,0 +1,41 @@
+use std::collections::HashMap;
+use std::fmt;
+
+#[derive(Debug, Default)]
+pub struct Counter {
+    counts: HashMap<String, usize>,
+    total: usize,
+}
+
+impl Counter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn add(&mut self, word: &str) {
+        let entry = self.counts.entry(word.to_lowercase()).or_insert(0);
+        *entry += 1;
+        self.total += 1;
+    }
+
+    pub fn most_common(&self) -> Option<(&str, usize)> {
+        self.counts
+            .iter()
+            .max_by_key(|(_, count)| **count)
+            .map(|(word, count)| (word.as_str(), *count))
+    }
+}
+
+impl fmt::Display for Counter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} words", self.total)
+    }
+}
+
+pub fn count_text(text: &str) -> Counter {
+    let mut counter = Counter::new();
+    for word in text.split_whitespace() {
+        counter.add(word);
+    }
+    counter
+}
