@@ -329,7 +329,7 @@ export DATABASE_URL=postgres://x PGHOST=db REDIS_URL=redis://x MY_TOKEN=x PLAIN_
 review ok
 assert_contains "tools: run when main says so, also with Windows line ends" "${RC}|${OUT}" "Lint and tests: run in copies"
 assert_eq "tools: ran, without addresses of services" "PLAIN_WORD " \
-    "$(sed -n 's/^\(DATABASE_URL\|PGHOST\|REDIS_URL\|MY_TOKEN\|PLAIN_WORD\)=.*/\1/p' "$STUB/tools-env" 2>/dev/null | tr '\n' ' ')"
+    "$(sed -nE 's/^(DATABASE_URL|PGHOST|REDIS_URL|MY_TOKEN|PLAIN_WORD)=.*/\1/p' "$STUB/tools-env" 2>/dev/null | tr '\n' ' ')"
 unset DATABASE_URL PGHOST REDIS_URL MY_TOKEN PLAIN_WORD
 assert_not_contains "tools: nothing said about a missing run" "$(comment)" "did not run"
 
