@@ -291,8 +291,12 @@ def tests(check: Check, run: Run, copies: Copies, deadline: float, python_change
     chosen = choose(run, candidates)
     workers = max(1, min(limits["tests_parallel"], (os.cpu_count() or 2) - 1))
     with ThreadPoolExecutor(workers) as pool:
-        results = list(pool.map(lambda p: one_test(copies, [*how.prefix, argument(p, folder)], p, folder, p in old_tree,
-                                                   True, deadline, limits), chosen))
+        try:
+            results = list(pool.map(lambda p: one_test(copies, [*how.prefix, argument(p, folder)], p, folder, p in old_tree,
+                                                       True, deadline, limits), chosen))
+        except BaseException:  # the review is ended: the pool waits for its tests, so end them first
+            copies.stop()
+            raise
     others = len(candidates) - len(chosen)
     reasons = []
     late = [r["tool"][5:] for r in results if r.get("reason") == NO_TIME]

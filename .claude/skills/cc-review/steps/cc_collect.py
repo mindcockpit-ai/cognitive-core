@@ -82,7 +82,7 @@ def rules(run: Run) -> Json:
     gaps: List[str] = []
     queue, seen = [("CLAUDE.md", False)], set()
     if "CLAUDE.md" not in tree:
-        return run.write("rules", "RULES", ["no CLAUDE.md in the project"], rules=[], other_text="")
+        return run.write("rules", "RULES", ["no CLAUDE.md in the project"], rules=[], other_text="", sources=["CLAUDE.md"])
     while queue:
         path, all_items = queue.pop(0)
         if path in seen:
@@ -113,7 +113,7 @@ def rules(run: Run) -> Json:
     if len(text.encode()) > limit:
         gaps.append(f"text beside the rules cut to {limit} bytes")
         text = text.encode()[:limit].decode("utf-8", "ignore").rsplit("\n", 1)[0]
-    return run.write("rules", "RULES", gaps, rules=found, other_text=text)
+    return run.write("rules", "RULES", gaps, rules=found, other_text=text, sources=sorted(seen))
 
 
 def front_matter(text: str, targets: List[str]) -> Tuple[str, bool]:
@@ -125,13 +125,16 @@ def front_matter(text: str, targets: List[str]) -> Tuple[str, bool]:
     listed = re.search(r"^paths:\s*(\[.*\]|(?:\n\s+-.*)+|.+)", match.group(1), re.M)
     if not listed:
         return body, True
-    globs = [g.strip(" \"'-") for g in re.split(r"[,\n]", listed.group(1).strip("[]"))]
+    globs = [g.strip(" \"'-") for g in re.split(r"[,\n](?![^{}\n]*\})", listed.group(1).strip("[]"))]
     return body, any(path_glob(g).fullmatch(t) for g in globs if g for t in targets)
 
 
 def path_glob(glob: str) -> "re.Pattern[str]":
-    parts = re.split(r"(\*\*/|\*\*|\*|\?)", glob)
-    known = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+    """The glob as a pattern. {a,b} is one of the two. With a sign it does not know, the rules apply to every file."""
+    parts = re.split(r"(\*\*/|\*\*|\*|\?|[{},])", glob)
+    known = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]", "{": "(?:", "}": ")", ",": "|"}
+    if re.search(r"[\[\]!]", glob) or not re.fullmatch(r"[^{}]*(\{[^{}]*\}[^{}]*)*", glob) or "," in re.sub(r"\{[^{}]*\}", "", glob):
+        return re.compile(r"[\s\S]*")
     return re.compile("".join(known.get(p, re.escape(p)) for p in parts))
 
 
@@ -199,6 +202,7 @@ def gather(run: Run) -> Json:
     material: List[Json] = []
     withheld: List[Json] = []
     hidden: List[Json] = []
+    too_long: List[Json] = []
 
     def add(target: Json, side: str, span: Span, lines: List[str], **more: Any) -> None:
         material.append({"id": f"M{len(material) + 1}", "target": target["id"], "side": side,
@@ -222,6 +226,11 @@ def gather(run: Run) -> Json:
             clean[side] = shown.split("\n")
             if numbers:
                 hidden.append({"target": target["id"], "side": side, "lines": numbers})
+        for side, first in (("old", 0), ("new", 2)):
+            if side in clean:
+                too_long += [{"path": target["path"], "side": side, "line": n} for h in target["hunks"]
+                             for n in range(h[first], h[first] + h[first + 1])
+                             if len("".join(clean[side][n - 1:n])) > MAX_LINE_CHARS]
         kind = kind_of(target["path"], next(iter(sides.values())) or "")
         changed = [(h[2] if h[3] else max(1, h[2]), h[2] + max(h[3], 1) - 1) for h in target["hunks"]]
         # A long test function is a list of cases: one changed case does not need all others
@@ -241,7 +250,8 @@ def gather(run: Run) -> Json:
     seen = {m["path"] for m in material}
     gaps += [f"{t['path']}: functions of this file type are not recognised, only lines around the change are shown"
              for t in targets if t["path"] in seen and t["kind"] in ("code", "other", "jsp")]
-    return run.write("material", "GATHER", gaps, material=material, withheld=withheld, hidden=hidden)
+    return run.write("material", "GATHER", gaps, material=material, withheld=withheld, hidden=hidden,
+                     too_long=too_long)
 
 
 # ---- 4 RELATE ----

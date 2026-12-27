@@ -33,7 +33,7 @@ from cc_base import CONF_FILES, Json, Run, StepError, conf_value, decode_path, g
 from cc_collect import show_path  # noqa: E402
 from cc_judge import CLIENTS, MAX_USD, ZWSP, check_client, judge  # noqa: E402
 from cc_steps import fill, run_step  # noqa: E402
-from cc_verify import finish  # noqa: E402
+from cc_verify import finish, too_long_lines, undecided_tests  # noqa: E402
 
 CLIENT = "claude"
 MODEL = "claude-sonnet-5-6"   # the one that was compared and repeated, see docs/architecture/cc-reviewer-concept.md
@@ -103,13 +103,15 @@ def decide(run: Run, report: Json, own: List[str]) -> Tuple[Optional[str], List[
     """PASS, FAIL, or None with the reasons why a person has to decide."""
     if report["verdict"] == "changes_needed":
         return "FAIL", []
-    verified = run.read("verified")
-    reasons = [f"not shown to the AI: {show_path(w['path'])} ({w['reason']})" for w in run.read("material")["withheld"]]
+    verified, gathered = run.read("verified"), run.read("material")
+    reasons = [f"not shown to the AI: {show_path(w['path'])} ({w['reason']})" for w in gathered["withheld"]]
+    reasons += too_long_lines(gathered) + undecided_tests(run.read("measure"))
     reasons += [f"question {q['question']} has no answer" for q in verified["open_questions"]]
     errors = sum(f["severity"] == "error" for f in verified["unconfirmed"])
     if errors:
         reasons.append(f"{errors} error(s) that a script could not confirm")
     reasons += [f"the review depends on this file, and it is changed: {show_path(path)}" for path in own]
+    reasons += [f"the change edits rules it is judged by: {show_path(path)}" for path in changed_rules(run)]
     return (None, reasons) if reasons else ("PASS", [])
 
 
@@ -130,7 +132,8 @@ def comment(run: Run, report: Json, result: Optional[str], reasons: List[str], t
     """The report without the output of tools and without names of withheld files."""
     settings = run.settings
     rules = {r["id"]: r for r in run.read("rules")["rules"]}
-    withheld = len(run.read("material")["withheld"])
+    hidden = [w["path"] for w in run.read("material")["withheld"]]
+    withheld = len(hidden)
     out = [f"**cc-reviewer: {result or 'no decision, a person has to look'}**\n\n",
            f"Commit {settings['head']}, compared with {base} ({settings['base'][:12]}).\n"]
     if not tools:
@@ -140,7 +143,7 @@ def comment(run: Run, report: Json, result: Optional[str], reasons: List[str], t
     others = len(reasons) - withheld
     if others > 0:
         out.append(f"{others} more reason(s) why a person has to decide are in the local report.\n")
-    changed = sorted({r["source"]["path"] for r in rules.values()} & set(changed_paths(run)))
+    changed = changed_rules(run)
     if changed:
         out.append(f"The change edits rules it is judged by: {', '.join(show_path(p) for p in changed)}.\n")
     out.append("\n" + ", ".join(f"{n} {s}" for s, n in report["counts"].items()) + "\n")
@@ -163,7 +166,11 @@ def comment(run: Run, report: Json, result: Optional[str], reasons: List[str], t
     if failed:
         out.append(f"\n{len(failed)} tool(s) reported something, see the local report.\n")
     out.append("\n" + "; ".join(", ".join(str(v) for v in j.values()) for j in report["judged_by"]) + "\n")
-    text = harmless("".join(out), run.repo)
+    text = "".join(out)
+    for path in sorted(hidden, key=len, reverse=True):
+        for name in dict.fromkeys((path, show_path(path), path.rpartition("/")[2])):
+            text = re.sub(rf"(?<![\w./-]){re.escape(name)}(?![\w-])", "[a file that was not shown]", text)
+    text = harmless(text, run.repo)
     return text if len(text) <= MAX_COMMENT else text[:MAX_COMMENT] + "\n\n[cut, the rest is in the local report]\n"
 
 
@@ -172,6 +179,11 @@ def changed_paths(run: Run) -> List[str]:
     raw = git(run.repo, "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", "--no-relative",
               run.settings["base"], run.settings["head"], "--")
     return [decode_path(p) for p in raw.split(b"\0") if p]
+
+
+def changed_rules(run: Run) -> List[str]:
+    """Changed files with rules. A file that is no longer read was removed in one that still is."""
+    return sorted(set(run.read("rules")["sources"]) & set(changed_paths(run)))
 
 
 def record_command(result: str, head: str, body: Path) -> str:
@@ -193,6 +205,9 @@ def review(args: argparse.Namespace, work: Path) -> int:
     repo = Path(decode_path(git(Path("."), "rev-parse", "--show-toplevel")).rstrip("\n")).resolve()
     name = args.base or base_name(repo) or "main"
     ref = find_base(repo, name, bool(args.base))
+    keep = args.keep.resolve() if args.keep else None
+    if keep and repo in keep.parents:
+        raise StepError("--keep needs a folder outside the project")
     run = start(repo, ref, "HEAD", PROFILE, work / "run")
     settings = run.settings
     if not args.base and main_branch(settings) != name:
@@ -217,6 +232,8 @@ def review(args: argparse.Namespace, work: Path) -> int:
     print("Lint and tests: " + ("run in copies of the project" if chosen.run_tools else "not run"), flush=True)
     fill(run, not chosen.run_tools)
     if args.show:
+        if keep:
+            shutil.copytree(run.folder, keep)
         print("--show: no AI was called")
         return 0
     sys.stdout.flush()
@@ -227,8 +244,8 @@ def review(args: argparse.Namespace, work: Path) -> int:
         print(f"cc-review: no result: {error}", file=sys.stderr)
         return 1
     finally:
-        if args.keep:
-            shutil.copytree(run.folder, args.keep)
+        if keep:
+            shutil.copytree(run.folder, keep)
     total = judged["total"]
     print(f"AI: {len(judged['calls'])} call(s), {total['seconds']} s, "
           f"{sum(total[k] for k in ('input', 'output', 'cache_read', 'cache_creation'))} tokens, {total['cost_usd']:.4f} USD\n")

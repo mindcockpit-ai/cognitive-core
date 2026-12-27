@@ -54,7 +54,7 @@ A normal change is one package, about 12,000 to 30,000 tokens. With more than ab
 |---|---|
 | `PASS` | No error, and everything in the change was judged |
 | `FAIL` | A confirmed error, or a new test failure |
-| none | Something was not shown to the AI or not answered, an error could not be confirmed, or the change touches the review itself (`cognitive-core.conf`, this skill, `project-board`). A person decides |
+| none | Something was not shown to the AI or not answered, an error could not be confirmed, a linked test ran out of time, or the change touches the review itself (`cognitive-core.conf`, this skill, `project-board`) or the rules it is judged by (`CLAUDE.md` and its imports). A person decides |
 
 Nothing is written to GitHub. For `PASS` and `FAIL` the command to record the result is printed. Read the text it would post, a pull request may be public, and run the command only when the user asked for it. When there is no command, do not make one up.
 
@@ -62,7 +62,7 @@ Nothing is written to GitHub. For `PASS` and `FAIL` the command to record the re
 
 ## Settings
 
-In `cognitive-core.conf`. They are read from the **main branch**, so that a change cannot weaken its own review: a new setting counts after its merge. When git does not track the file, the one in the folder counts. Environment variables do not count.
+In `cognitive-core.conf`. They are read from the **main branch**, so that a change cannot weaken its own review: a new setting counts after its merge. When git does not track the file, the one in the folder counts. The entries of `CC_DELEGATE_DENY` in both places of the file (project folder and `.claude/`) are added up. Environment variables do not count.
 
 | Variable | Default | Purpose |
 |---|---|---|

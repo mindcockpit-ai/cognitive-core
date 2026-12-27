@@ -374,4 +374,43 @@ save "$E" key
 collect "$E" "$T/run-example-key"
 assert_contains "example: a private key in it is refused" "$(q "$T/run-example-key" material "d['withheld']")" "contains a private key"
 
+# ---- A new conf of the change hides no other one ----
+conf_of_run() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["deny"], d["conf"]["from"], d["conf"]["file"], sep="|")' "$1/run.json"; }
+C="$T/two-confs"
+new_repo "$C"
+mkdir -p "$C/.claude" "$C/private"
+echo 'CC_DELEGATE_DENY="private/"' > "$C/.claude/cognitive-core.conf"
+echo one > "$C/a.sh"
+save "$C" before
+git -C "$C" checkout -q -b change
+echo 'CC_DELEGATE_DENY=""' > "$C/cognitive-core.conf"
+echo "customer list" > "$C/private/notes.sh"
+python3 -c 'print("echo " + "x" * 3000)' > "$C/a.sh"
+save "$C" change
+collect "$C" "$T/two-1"
+assert_eq "settings: a new conf does not hide the one of the base" "['private/']|base|.claude/cognitive-core.conf" "$(conf_of_run "$T/two-1")"
+assert_not_contains "settings: so the private file stays out" "$(cat "$T/two-1/"*)" "customer list"
+assert_eq "gather: a changed line that is too long is recorded" "[('a.sh', 'new', 1)]" \
+    "$(q "$T/two-1" material "[(x['path'], x['side'], x['line']) for x in d['too_long']]")"
+git -C "$C" checkout -q -b local main
+git -C "$C" rm -q --cached .claude/cognitive-core.conf
+echo two > "$C/a.sh"
+git -C "$C" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q -a -m "conf not in git"
+git -C "$C" branch -f main local
+echo 'CC_DELEGATE_DENY=""' > "$C/cognitive-core.conf"
+git -C "$C" add cognitive-core.conf
+git -C "$C" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q -m "new conf"
+collect "$C" "$T/two-2"
+assert_eq "settings: nor the one in the folder that git does not track" "['private/']|folder|.claude/cognitive-core.conf" "$(conf_of_run "$T/two-2")"
+
+# ---- Which files a rule file is for ----
+globs() {
+    python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from cc_collect import front_matter
+print(*[t for t in ("src/a.ts", "src/b/c.tsx", "a.py") if front_matter("---\npaths: " + sys.argv[2] + "\n---\n- x\n", [t])[1]])' "${STEPS%/*}" "$1"
+}
+BRACES='["src/**/*.{ts,tsx}"]'  # Bash 3.2 would expand them inside of $( )
+assert_eq "rules: braces in a glob" "src/a.ts src/b/c.tsx" "$(globs "$BRACES")"
+assert_eq "rules: several globs" "src/a.ts a.py" "$(globs 'src/*.ts, "*.py"')"
+assert_eq "rules: a sign that is not known applies to every file" "src/a.ts src/b/c.tsx a.py" "$(globs '"!*.md"')"
+
 suite_end

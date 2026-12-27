@@ -968,7 +968,8 @@ Always include the final reviewer, regardless of other selections. `CC_REVIEWER`
 ```bash
 # Final reviewer: load the settings here, no variable is kept from an earlier call
 unset CC_REVIEWER
-source ./cognitive-core.conf 2>/dev/null || source ./.claude/cognitive-core.conf || exit 1
+source ./cognitive-core.conf 2>/dev/null || source ./.claude/cognitive-core.conf 2>/dev/null \
+  || echo "NOTE: no cognitive-core.conf in this folder, the default reviewer counts"
 case "${CC_REVIEWER:-code-standards-reviewer}" in
   code-standards-reviewer) FINAL_REVIEW="@code-standards-reviewer: final review before the merge" ;;
   cc-reviewer)

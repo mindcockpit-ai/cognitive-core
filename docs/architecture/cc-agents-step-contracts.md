@@ -65,9 +65,9 @@ From the profile and the context. No AI output can change it.
 
 The questions are asked in the order given. `deny` holds the project's own additions to the deny list.
 
-**Where the settings come from:** `cognitive-core.conf` is read from the base commit, not from the change, so a change cannot weaken its own review. When git does not track the file, the one in the folder counts. When only the change adds it, the defaults count. The file is read as text and never executed, and environment variables do not count. `run.json` records the file and the commit under `conf`.
+**Where the settings come from:** `cognitive-core.conf` is read from the base commit, not from the change, so a change cannot weaken its own review. When git does not track the file, the one in the folder counts. When only the change adds it, the defaults count. A new file of the change never hides one that counts, and `CC_DELEGATE_DENY` is added up over all files that count. The file is read as text and never executed, and environment variables do not count. `run.json` records the file and the commit under `conf`.
 
-**The start script of `/cc-review` (`cc_review.py`)** finds the base branch, runs all steps with one call per package, and says what the result means for the merge: `PASS`, `FAIL`, or a person decides. It prints the command that records the result and never runs it. Exit code 0: the review is complete, 1: no result, 2: refused before any AI call.
+**The start script of `/cc-review` (`cc_review.py`)** finds the base branch, runs all steps with one call per package, and says what the result means for the merge: `PASS`, `FAIL`, or a person decides. A person decides when something was not shown or not answered: withheld files, changed lines above 2000 characters (`too_long` in `material.json`), linked tests that ran out of time, changed rule files (`sources` in `rules.json`) and changes to the review itself. It prints the command that records the result and never runs it. Exit code 0: the review is complete, 1: no result, 2: refused before any AI call.
 
 ### 1 SCOPE (script)
 

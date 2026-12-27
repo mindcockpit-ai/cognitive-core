@@ -129,15 +129,23 @@ def conf_source(repo: Path, base: str, head: str) -> Json:
     A change must not weaken its own review. So a conf that git knows counts as it is in the base commit,
     and one that only the change adds does not count yet. Only a conf outside git is read from the folder.
     """
+    return (conf_sources(repo, base, head) or [{"file": None, "commit": None, "from": "defaults"}])[0]
+
+
+def conf_sources(repo: Path, base: str, head: str) -> List[Json]:
+    """All conf files that count, the one with the settings first: a new file of the change hides none of them."""
+    def tracked(commit: str, name: str) -> bytes:
+        return git(repo, "ls-tree", "-z", "--full-tree", commit, "--", name)
+
+    found = []
     for name in CONF_FILES:
-        sides = [git(repo, "ls-tree", "-z", "--full-tree", commit, "--", name) for commit in (base, head)]
-        if any(sides):
-            if sides[0] and not sides[0].startswith(b"100"):
-                raise StepError(f"{name} is not a plain file in the base commit")
-            return {"file": name, "commit": base if sides[0] else None, "from": "base" if sides[0] else "defaults"}
-        if (repo / name).is_file():
-            return {"file": name, "commit": None, "from": "folder"}
-    return {"file": None, "commit": None, "from": "defaults"}
+        entry = tracked(base, name)
+        if entry and not entry.startswith(b"100"):
+            raise StepError(f"{name} is not a plain file in the base commit")
+        if entry:
+            found.append({"file": name, "commit": base, "from": "base"})
+    return found + [{"file": name, "commit": None, "from": "folder"} for name in CONF_FILES
+                    if (repo / name).is_file() and not tracked(base, name) and not tracked(head, name)]
 
 
 def conf_value(settings: Json, key: str) -> Optional[str]:
@@ -151,8 +159,12 @@ def conf_value(settings: Json, key: str) -> Optional[str]:
     return setting_in(text, key, Path(source["file"]).name)
 
 
-def project_deny(settings: Json) -> List[str]:
-    globs = (conf_value(settings, "CC_DELEGATE_DENY") or "").split()
+def project_deny(repo: Path, base: str, head: str) -> List[str]:
+    """The files of all conf files that count: one more entry can only hold back more."""
+    globs: List[str] = []
+    for source in conf_sources(repo, base, head):
+        listed = conf_value({"repo": str(repo), "conf": source}, "CC_DELEGATE_DENY") or ""
+        globs += [glob for glob in listed.split() if glob not in globs]
     for glob in globs:
         if re.search(r"[{}!,;~$\\'\"]|\.\.", glob):
             raise StepError(f"CC_DELEGATE_DENY: '{glob}' is not supported")
@@ -559,6 +571,6 @@ def start(repo: Path, base: str, head: str, profile: Path, out: Path) -> Run:
     run = Run(out)
     run.settings = {"step": "RUN", "format": 1, "status": "OK", "repo": str(root), "base": base_id,
                     "head": head_id, "conf": conf_source(root, tip, head_id), **settings}
-    run.settings["deny"] = project_deny(run.settings)
+    run.settings["deny"] = project_deny(root, tip, head_id)
     run.save("run", run.settings)
     return run

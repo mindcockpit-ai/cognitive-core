@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Optional
+from typing import Dict, List, NamedTuple, Optional, Set
 
 from cc_base import PRIVATE_ENV, SERVICE_ENV, PRIVATE_KEY, Run, git, hide_secrets
 
@@ -46,7 +46,15 @@ class Copies:
         self.packages: List[str] = []        # folders that are in it
         self.problems: List[str] = []        # packages that are not, or not completely
         self.looks: Dict[str, Path] = {}
+        self.running: Set[int] = set()       # process groups
+        self.stopped = False
         self.save_packages()
+
+    def stop(self) -> None:
+        """End everything that runs in the copies and start nothing more."""
+        self.stopped = True
+        for group in list(self.running):
+            end_group(group)
 
     def save_packages(self) -> None:
         found = []
@@ -142,19 +150,21 @@ class Copies:
         log = copy.parent / "output"
         code: Optional[int]
         with log.open("wb") as sink:
+            if self.stopped:
+                return Done(None, "", 0)
             try:
                 process = subprocess.Popen(command, cwd=copy / folder, env=env, stdin=subprocess.DEVNULL, stdout=sink,
                                            stderr=subprocess.STDOUT, start_new_session=True)
             except OSError as error:
                 return Done(127, str(error), 0)
+            self.running.add(process.pid)
             try:
-                code = process.wait(timeout=seconds)
+                code = process.wait(timeout=0 if self.stopped else seconds)
             except subprocess.TimeoutExpired:
                 code = None
-            try:  # the whole group, also what the command left in the background
-                os.killpg(process.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+            finally:  # the whole group, also what the command left in the background, also when the review is ended
+                end_group(process.pid)
+                self.running.discard(process.pid)
             process.wait()
         with log.open("rb") as source:
             size = source.seek(0, os.SEEK_END)
@@ -183,6 +193,13 @@ class Copies:
                 if file.is_file() and str(self.repo) in file.read_text(encoding="utf-8", errors="replace"):
                     return text
         return ""
+
+
+def end_group(group: int) -> None:
+    try:
+        os.killpg(group, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
 
 
 def share(source: str, target: str) -> None:

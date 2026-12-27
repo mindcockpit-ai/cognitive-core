@@ -117,6 +117,9 @@ assert_eq "tests: old failure with something new" "fails on main too, but these 
 assert_eq "tests: failure that comes and goes" "UNSTEADY: failed once, passed when repeated" "$(q "$R" "r['04-unsteady.sh']['reason']")"
 assert_eq "tests: time limit is NOT_RUN" "NOT_RUN None stopped after 4 seconds" \
     "$(q "$R" "'%s %s %s' % (r['05-slow.sh']['status'], r['05-slow.sh']['exit'], r['05-slow.sh']['reason'])")"
+assert_eq "tests: one without a result leaves the decision open" "['test tests/suites/05-slow.sh: stopped after 4 seconds']" \
+    "$(python3 -I -B -c 'import json,sys; sys.path.insert(0, sys.argv[1]); from cc_verify import undecided_tests; print(undecided_tests(json.load(open(sys.argv[2]))))' \
+        "${STEPS%/*}" "$R/measure.json")"
 assert_eq "tests: new test that fails" "3 new test, not on main" "$(q "$R" "str(r['08-new.sh']['exit']) + ' ' + r['08-new.sh']['reason']")"
 assert_not_contains "tests: a password in the output is hidden" "$(cat "$R/measure.json")" "Tr0ub4dor"
 assert_not_contains "tests: the path of the copy is not shown" "$(cat "$R/measure.json")" "cc-measure."

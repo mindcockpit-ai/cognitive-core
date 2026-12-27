@@ -10,7 +10,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from cc_base import Json, Run, StepError, hide_secrets, read_tree, visible
+from cc_base import MAX_LINE_CHARS, Json, Run, StepError, hide_secrets, read_tree, visible
 from cc_collect import show_path
 
 SEVERITIES = ["error", "warning", "info", "positive"]
@@ -253,6 +253,18 @@ VERDICTS = {
 }
 
 
+def too_long_lines(gathered: Json) -> List[str]:
+    """Changed lines of which the AI saw only the beginning."""
+    return [f"{show_path(x['path'])}:{x['line']}" + (" before the change" if x["side"] == "old" else "")
+            + f": only the first {MAX_LINE_CHARS} characters were shown" for x in gathered["too_long"]]
+
+
+def undecided_tests(measured: Json) -> List[str]:
+    """Tests that belong to the change and say neither yes nor no, because the time was over."""
+    return [f"{x['tool']}: {x['reason']}" for x in measured["results"]
+            if not x["tool"].startswith("lint") and re.search(r"^stopped after|no time left", x.get("reason") or "")]
+
+
 def failed_tests(measured: Json) -> Tuple[List[Json], List[Json]]:
     """Tools that speak against the change without any AI, and those that only deserve a remark."""
     ran = [x for x in measured["results"] if x["status"] != "NOT_RUN"]
@@ -282,6 +294,7 @@ def report(run: Run) -> Json:
     incomplete += [f"too large for a package: {path}" for path in missing]
 
     not_checked = [f"{show_path(w['path'])}: {w['reason']}" for w in gathered["withheld"]]
+    not_checked += too_long_lines(gathered)
     not_checked += [f"question {q['question']}: {q['reason']}" for q in verified["open_questions"]]
     not_checked += [f"the AI would need {n['path']}: {n['reason']}" for n in verified["needs"]]
     not_checked += [f"{x['tool']}: {x['reason']}" for x in measured["results"] if x["status"] != "OK"]
@@ -294,7 +307,8 @@ def report(run: Run) -> Json:
         verdict = "no_result"
     elif counts["error"] or against:
         verdict = "changes_needed"
-    elif counts["warning"] or counts["info"] or unconfirmed or remarks or refused or verified["open_questions"]:
+    elif counts["warning"] or counts["info"] or unconfirmed or remarks or refused or verified["open_questions"] \
+            or gathered["too_long"]:
         verdict = "ok_with_remarks"
     else:
         verdict = "ok"

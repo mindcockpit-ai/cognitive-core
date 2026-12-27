@@ -46,6 +46,8 @@ finding.update({"error": {"severity": "error"}, "unconfirmed": {"severity": "err
                             % (os.path.dirname(stub), os.path.dirname(stub)), "fix": "Ask <!-- cc-review:v1 --> @team"}}.get(mode, {}))
 if mode in ("remarks", "error", "unconfirmed", "hostile"):
     answers[0].update(result="findings", findings=[finding])
+elif mode == "names":
+    answers[0].update(result="findings", findings=[dict(finding, problem="See private/notes.sh and notes.sh too")])
 elif mode == "open":
     answers[1].update(result="cannot_tell", reason="the caller is missing")
 elif mode == "crash":
@@ -235,8 +237,24 @@ review ok
 no_command "withheld file" "not shown to the AI: private/notes.sh"
 assert_contains "withheld file: only its number is in the text for the PR" "$(comment)" "1 changed file(s) were not shown"
 assert_not_contains "withheld file: not its name" "$(comment)" "notes.sh"
+review names
+assert_contains "withheld file: also not when a finding names it" "$(comment)" "See [a file that was not shown] and [a file that was not shown] too"
 review error
 assert_contains "withheld file: a confirmed error is still FAIL" "$OUT" "--result FAIL"
+git -C "$P" checkout -q change
+
+# ---- What the AI could not judge completely ----
+git -C "$P" checkout -q -b long
+python3 -c 'print("echo one; " + "x" * 2100 + "; rm important")' > "$P/src/price.sh"
+save "$P" long
+review ok
+no_command "long line" "src/price.sh:1: only the first 2000 characters were shown"
+git -C "$P" checkout -q change
+git -C "$P" checkout -q -b rules
+printf '# Rules\n- Never use eval\n' > "$P/CLAUDE.md"
+save "$P" rules
+review ok
+no_command "changed rules" "the change edits rules it is judged by: CLAUDE.md"
 git -C "$P" checkout -q change
 
 # ---- What is not committed ----
@@ -282,6 +300,10 @@ main_conf() { # settings as they are on main
 }
 review ok --show
 assert_eq "show: no call" "0|0" "${RC}|${CALLS}"
+review ok --show --keep "$T/kept"
+assert_contains "show: --keep keeps the package" "$(cat "$T/kept/package-P1.json")" "echo two"
+review ok --keep "$P/src/kept"
+assert_contains "keep: not inside the project" "${RC}|${CALLS}|${OUT}" "2|0|cc-review: --keep needs a folder outside the project"
 for budget in 0 21 nan inf 1e1 "-1"; do
     review ok "--budget=$budget"
     assert_contains "budget ${budget}: refused" "${RC}|${CALLS}|${OUT}" "2|0|cc-review: CC_REVIEW_BUDGET: '${budget}' is not a number above 0 and at most 20"
@@ -311,6 +333,26 @@ assert_eq "tools: ran, without addresses of services" "PLAIN_WORD " \
 unset DATABASE_URL PGHOST REDIS_URL MY_TOKEN PLAIN_WORD
 assert_not_contains "tools: nothing said about a missing run" "$(comment)" "did not run"
 
+git -C "$P" checkout -q -b slow
+mkdir -p "$P/tests/suites"
+echo 'touch "$STUB/slow-began"; sleep 4; touch "$STUB/slow-ended"' | tee "$P/slow.sh" > "$P/tests/suites/price.sh"
+echo 'for t in "$(dirname "$0")/suites/"*.sh; do bash "$t"; done' > "$P/tests/run.sh"
+save "$P" slow
+git -C "$P" checkout -q change
+for tool in 'CC_LINT_COMMAND="bash slow.sh $1"' 'CC_TEST_COMMAND="bash tests/run.sh"'; do
+    main_conf "$(printf 'CC_REVIEW_RUN_TOOLS="true"\n%s' "$tool")"
+    git -C "$P" checkout -q slow
+    rm -f "$STUB"/slow-*
+    (cd "$P" && PATH="$T/bin:$PATH" exec bash "$REVIEW" > "$T/slow-tool.log" 2>&1) & SLOW=$!
+    for _ in $(seq 1 300); do [ ! -e "$STUB/slow-began" ] || break; sleep 0.1; done
+    kill -TERM "$SLOW"
+    RC=0
+    wait "$SLOW" || RC=$?
+    sleep 4
+    assert_eq "tools: end with the review: ${tool%%=*}" "143|slow-began" "${RC}|$(cd "$STUB" && echo slow-*)"
+    git -C "$P" checkout -q change
+done
+
 # ---- The limit counts when a call ends without a number; an ended review ends its client ----
 main_conf 'CC_REVIEW_MODEL="claude-test-1"'
 git -C "$P" checkout -q -b large
@@ -326,7 +368,7 @@ git -C "$P" checkout -q change
 rm -f "$STUB"/call-*
 echo slow > "$STUB/mode"
 (cd "$P" && PATH="$T/bin:$PATH" exec bash "$REVIEW" > "$T/slow.log" 2>&1) & SLOW=$!
-for _ in $(seq 1 100); do [ ! -e "$STUB/call-1" ] || break; sleep 0.1; done
+for _ in $(seq 1 300); do [ ! -e "$STUB/call-1" ] || break; sleep 0.1; done
 kill -TERM "$SLOW"
 RC=0
 wait "$SLOW" || RC=$?
@@ -351,7 +393,9 @@ assert_eq "propose: cc-reviewer" "/cc-review: final review before the merge" "$(
 assert_contains "propose: unknown value is refused" "$(propose both)" "(allowed: code-standards-reviewer, cc-reviewer)
 exit 1"
 rm "$T/propose/cognitive-core.conf"
-assert_contains "propose: no settings file is an error, not the default" "$( (cd "$T/propose" && bash "$T/propose.sh" 2>&1) || echo "exit $?")" "exit 1"
+assert_eq "propose: without a settings file the default counts, and that is said" \
+    "NOTE: no cognitive-core.conf in this folder, the default reviewer counts
+@code-standards-reviewer: final review before the merge" "$(cd "$T/propose" && bash "$T/propose.sh" 2>&1)"
 for file in core/skills/project-board/SKILL.md core/agents/project-coordinator.md install.sh core/templates/CLAUDE.md.tmpl \
     core/templates/AGENTS_README.md.tmpl docs/CODE_CHECKLIST.md; do
     assert_contains "${file}: reads CC_REVIEWER" "$(cat "${ROOT_DIR}/${file}")" "CC_REVIEWER"
