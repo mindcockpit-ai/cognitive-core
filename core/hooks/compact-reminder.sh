@@ -33,9 +33,15 @@ RULES="CRITICAL RULES (always in effect, survive compaction):
 
 # ---- Agent routing quick reference ----
 
+# The final reviewer is a setting; setup-env reports a value that is not supported
+REVIEW="code-standards-reviewer"
+if [ "${CC_REVIEWER:-}" = "cc-reviewer" ]; then
+    REVIEW="code-standards-reviewer; final review before a merge -> /cc-review (CC_REVIEWER)"
+fi
+
 ROUTING="AGENT ROUTING:
 - New feature/workflow/architecture -> solution-architect
-- Code review/standards check -> code-standards-reviewer
+- Code review/standards check -> ${REVIEW}
 - Tests needed/failing -> test-specialist
 - Unknown error/library/research -> research-analyst
 - DB performance/queries -> database-specialist

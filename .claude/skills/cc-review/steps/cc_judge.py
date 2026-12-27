@@ -22,6 +22,7 @@ from cc_base import PRIVATE_ENV, Json, Run, StepError, conf_value
 from cc_verify import RESULTS, SEVERITIES, answer_errors
 
 ZWSP = "\u200b"
+MAX_USD, MAX_TOKENS = 20, 5_000_000  # a slip in a setting must not cost more
 ROLE = "You review a software change. You have no tools: judge only the text in the message. Answer with one JSON object."
 TASK = """
 
@@ -119,7 +120,7 @@ def claude_reply(output: str) -> Reply:
         return sum(m.get(field) or 0 for m in models.values())
 
     usage = {"input": total("inputTokens"), "output": total("outputTokens"), "cache_read": total("cacheReadInputTokens"),
-             "cache_creation": total("cacheCreationInputTokens"), "cost_usd": data.get("total_cost_usd") or 0,
+             "cache_creation": total("cacheCreationInputTokens"), "cost_usd": data.get("total_cost_usd"),
              "turns": data.get("num_turns"), "models": sorted(models)}
     if data.get("is_error") or data.get("subtype") != "success":
         return Reply(None, f"client reported {data.get('subtype') or 'no result'}", usage)
@@ -224,7 +225,7 @@ def check_client(run: Run, name: str) -> None:
     """Is this client known, and does the project allow it?"""
     if name not in CLIENTS:
         raise StepError(f"unknown client '{name}' (known: {', '.join(CLIENTS)})")
-    allowed = (conf_value(run.repo, "CC_REVIEW_CLIENTS") or "claude").split()
+    allowed = (conf_value(run.settings, "CC_REVIEW_CLIENTS") or "claude").split()
     if name not in allowed:
         raise StepError(f"client '{name}' is not allowed: CC_REVIEW_CLIENTS in cognitive-core.conf does not name it")
 
@@ -296,8 +297,9 @@ def judge(run: Run, client: str, model: str, budget: float, seconds: int = 600) 
     in_tokens = CLIENTS[client].unit == "tokens"
     if not CLIENTS[client].model.fullmatch(model):
         raise StepError(f"'{model}' is not a full model id")
-    if budget <= 0:
-        raise StepError("the budget must be above 0")
+    most = MAX_TOKENS if in_tokens else MAX_USD
+    if not 0 < budget <= most:  # false for "nan" too
+        raise StepError(f"the budget must be above 0 and at most {most}")
     questions = [q["id"] for q in run.settings["questions"]]
     names = sorted((p.stem for p in run.folder.glob("package-P*.json")), key=lambda n: int(n.rsplit("P", 1)[1]))
     if not names:
@@ -317,10 +319,9 @@ def judge(run: Run, client: str, model: str, budget: float, seconds: int = 600) 
                 break
             begin = time.monotonic()
             reply = call(client, Request(prompt, schema(questions), model, left, seconds))
-            if in_tokens:  # without a count the worst is assumed
-                spent += reply.usage["input"] + reply.usage["output"] if reply.usage else left
-            else:
-                spent += reply.usage.get("cost_usd", 0)
+            cost = reply.usage.get("cost_usd") if not in_tokens else \
+                reply.usage["input"] + reply.usage["output"] if reply.usage else None
+            spent += left if cost is None else cost  # without a count the worst is assumed
             others = [m for m in reply.usage.get("models", []) if m != model]
             answer = None
             if reply.error:

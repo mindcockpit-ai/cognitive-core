@@ -287,6 +287,8 @@ def report(run: Run) -> Json:
     not_checked += [f"{x['tool']}: {x['reason']}" for x in measured["results"] if x["status"] != "OK"]
     not_checked += [f"{s['step']}: {show_path(s['reason'])}" for s in (scope, run.read("rules"), run.read("related"))
                     if s["status"] != "OK"]
+    not_checked += sorted({visible(d["reason"]) for d in (run.read(f"package-{p['id']}") for p in verified["packages"])
+                           if d.get("reason")})
     against, remarks = failed_tests(measured)
     if incomplete:
         verdict = "no_result"

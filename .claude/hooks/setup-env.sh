@@ -154,6 +154,22 @@ if [ -n "$_INTEGRITY_WARNINGS" ]; then
     STATUS="${STATUS} SECURITY: Hook files differ from framework source:${_INTEGRITY_WARNINGS}. Run update.sh or verify changes are intentional."
 fi
 
+# ---- Final reviewer ----
+# Older CLAUDE.md files name code-standards-reviewer, and update.sh does not
+# rewrite them. So the session hears it when another reviewer is configured.
+case "${CC_REVIEWER:-code-standards-reviewer}" in
+    code-standards-reviewer) ;;
+    cc-reviewer)
+        STATUS="${STATUS} FINAL REVIEW before a merge: /cc-review (CC_REVIEWER). It replaces code-standards-reviewer as the mandatory reviewer in CLAUDE.md and AGENTS_README.md."
+        if [ ! -f "${CC_PROJECT_DIR}/.claude/skills/cc-review/SKILL.md" ] && [ -z "${CLAUDE_PLUGIN_ROOT:-}" ]; then
+            STATUS="${STATUS} The skill cc-review is NOT installed: add cc-review to CC_SKILLS and run update.sh. Do not use another reviewer instead."
+        fi
+        ;;
+    *)
+        STATUS="${STATUS} CONFIG ERROR: CC_REVIEWER='${CC_REVIEWER}' is not supported (allowed: code-standards-reviewer, cc-reviewer). Tell the user before any final review."
+        ;;
+esac
+
 # ---- Connected Projects: update check ----
 _UPDATE_CHECK="${CC_PROJECT_DIR}/.claude/cognitive-core/check-update.sh"
 if [ -f "$_UPDATE_CHECK" ] && [ -x "$_UPDATE_CHECK" ]; then

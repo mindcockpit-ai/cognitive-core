@@ -8,7 +8,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(git -C "$HERE" rev-parse --show-toplevel)"
-STEPS="${ROOT}/core/cc-steps/cc_steps.py"
+STEPS="${ROOT}/core/skills/cc-review/steps/cc_steps.py"
 die() { echo "$1" >&2; exit 1; }
 usage() { die "usage: run-cc-reviewer.sh [--show] --model <full model id> --budget <usd> <case> <result directory>"; }
 
@@ -34,7 +34,7 @@ bash "${HERE}/prepare.sh" "$CASE" "${BOX}/repo"
 echo "Run folder: ${BOX}/run"
 START="$(date +%s)"
 python3 -I "$STEPS" collect --repo "${BOX}/repo" --base main --head change \
-    --profile "${ROOT}/core/cc-steps/profiles/cc-reviewer.json" --out "${BOX}/run"
+    --profile "${ROOT}/core/skills/cc-review/steps/profiles/cc-reviewer.json" --out "${BOX}/run"
 JUDGE=(python3 -I "$STEPS" judge "${BOX}/run" --client claude --model "$MODEL" --budget "$BUDGET")
 if [ "$SHOW" = true ]; then
     echo "steps without AI: $(($(date +%s) - START)) s"
@@ -51,7 +51,7 @@ STATUS=valid REASON=""
 [ "$RC" -eq 0 ] || { STATUS=no_result; REASON="$(jq -r '.incomplete | join("; ")' "${BOX}/run/report.json")"; }
 jq --arg case "$CASE" --arg status "$STATUS" --arg reason "$REASON" --argjson seconds "$SECONDS_USED" \
     --arg version "$(claude --version 2>/dev/null | head -1)" --arg date "$(date -u +%Y-%m-%d)" \
-    --arg commit "$(git -C "$ROOT" rev-parse HEAD:core/cc-steps)" \
+    --arg commit "$(git -C "$ROOT" rev-parse HEAD:core/skills/cc-review/steps)" \
     --slurpfile report "${BOX}/run/report.json" '
     # A call without numbers means that the tokens are unknown, not 0
     (.calls | all(has("cost_usd"))) as $known |

@@ -18,7 +18,7 @@ These rules survive context compaction and are always enforced:
 2. **Git commits**: `type(scope): subject` format. **NO AI/Claude references**. Professional codebase.
 3. **Lint**: Run `{{CC_LINT_COMMAND}}` before every commit.
 4. **Security**: Level `{{CC_SECURITY_LEVEL}}` active. Hooks guard Bash, Read, WebFetch, Write.
-5. **Code review**: MANDATORY via code-standards-reviewer before any code is merged.
+5. **Code review**: MANDATORY final review before any code is merged, by the reviewer from `CC_REVIEWER` in `cognitive-core.conf` (default: code-standards-reviewer).
 
 ---
 
@@ -67,7 +67,7 @@ Multiple issues: `Closes #61, Closes #62, Closes #63`
 - `hotfix/` — P0 critical (from master/main)
 - `docs/` — documentation (from {{CC_MAIN_BRANCH}})
 
-**PRs require review** before merging (human or `code-standards-reviewer` agent).
+**PRs require review** before merging (human, or the reviewer from `CC_REVIEWER`).
 **NEVER push directly to `{{CC_MAIN_BRANCH}}`** unless emergency (admin bypass).
 
 ## Claude Code Hooks

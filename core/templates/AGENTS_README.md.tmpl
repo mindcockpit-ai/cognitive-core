@@ -134,7 +134,7 @@ CC_AGENT_TEAMS="{{CC_AGENT_TEAMS}}"
 3. Delegates to primary specialist with clear requirements
 4. Collects results, delegates to secondary specialist if needed
 5. Synthesizes all results into unified deliverable
-6. **Always ends with** code-standards-reviewer for code changes
+6. **Always ends with** the final review for code changes, by the reviewer from `CC_REVIEWER` in `cognitive-core.conf` (default: code-standards-reviewer)
 
 ### Mandatory Quality Gate
 
@@ -144,7 +144,7 @@ Every implementation plan MUST include:
 [ ] Implementation tasks...
 [ ] Unit tests (test-specialist)
 [ ] Integration tests (test-specialist)
-[ ] Code Standards Review (code-standards-reviewer)    <-- MANDATORY
+[ ] Final review (reviewer from CC_REVIEWER)           <-- MANDATORY
 [ ] Automated lint verification                        <-- MANDATORY
 [ ] Documentation update
 ```

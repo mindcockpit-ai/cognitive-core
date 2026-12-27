@@ -42,6 +42,7 @@ cp "${CORE_DIR}/agents/"*.md "${STAGE}/agents/"
 # ---- Copy skills ----
 info "Copying skills..."
 cp -R "${CORE_DIR}/skills/"* "${STAGE}/skills/"
+find "${STAGE}/skills" -type d -name __pycache__ -prune -exec rm -rf {} +
 
 # ---- Validate the staged build ----
 for d in scripts agents skills; do

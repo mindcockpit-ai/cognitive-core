@@ -14,8 +14,8 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 source "${SCRIPT_DIR}/../lib/test-helpers.sh"
 suite_start "40 - Script Steps of cc- Agents"
 
-STEPS="${ROOT_DIR}/core/cc-steps/cc_steps.py"
-PROFILE="${ROOT_DIR}/core/cc-steps/profiles/cc-reviewer.json"
+STEPS="${ROOT_DIR}/core/skills/cc-review/steps/cc_steps.py"
+PROFILE="${ROOT_DIR}/core/skills/cc-review/steps/profiles/cc-reviewer.json"
 T="$(create_test_dir)"
 T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
@@ -27,6 +27,13 @@ save() {
     git -C "$1" add -A -f
     git -C "$1" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false \
         -c core.hooksPath=/dev/null commit -q -m "$2"
+}
+# The settings of a review come from the main branch: main_conf <repo> <text>, no text = no conf
+main_conf() {
+    git -C "$1" worktree add -q --force "$T/main-folder" main
+    if [ -n "$2" ]; then printf '%s\n' "$2" > "$T/main-folder/cognitive-core.conf"; else rm "$T/main-folder/cognitive-core.conf"; fi
+    save "$T/main-folder" "conf"
+    git -C "$1" worktree remove --force "$T/main-folder"
 }
 # collect <repo> <run folder> [profile]: sets RC and OUT
 collect() {
@@ -304,14 +311,23 @@ git -C "$P" checkout -q change
 echo "# new" >> "$P/run-jobs.sh"
 collect "$P" "$T/dirty"
 assert_contains "uncommitted changes are said" "$OUT" "SCOPE: PARTIAL, uncommitted changes"
-# shellcheck disable=SC2016  # the text goes into the conf as it is
-printf 'CC_DELEGATE_DENY="$(cat list)"\n' > "$P/cognitive-core.conf"
+# ---- A change must not weaken its own review ----
+printf 'CC_DELEGATE_DENY=""\n' > "$P/cognitive-core.conf"
+save "$P" "own settings"
+collect "$P" "$T/own-conf"
+assert_eq "settings: the conf of the change does not count" "0|['private/', '*.dump']|base" \
+    "${RC}|$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["deny"], d["conf"]["from"], sep="|")' "$T/own-conf/run.json")"
+main_conf "$P" ""
+collect "$P" "$T/new-conf"
+assert_eq "settings: a conf that only the change adds does not count yet" "0|[]|defaults" \
+    "${RC}|$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["deny"], d["conf"]["from"], sep="|")' "$T/new-conf/run.json")"
+main_conf "$P" "CC_DELEGATE_DENY=\"\$(cat list)\""
 collect "$P" "$T/conf"
 assert_eq "failure: a deny list that cannot be read stops the run" "1" "$RC"
 assert_contains "failure: and says why" "$OUT" "CC_DELEGATE_DENY in cognitive-core.conf cannot be read safely"
 
 # ---- One deny list for delegate and the steps ----
-assert_eq "deny list: same entries as delegate.sh" "same" "$(python3 -I - "${ROOT_DIR}/core/cc-steps/cc_base.py" "${ROOT_DIR}/core/skills/delegate/delegate.sh" << 'EOF'
+assert_eq "deny list: same entries as delegate.sh" "same" "$(python3 -I - "${ROOT_DIR}/core/skills/cc-review/steps/cc_base.py" "${ROOT_DIR}/core/skills/delegate/delegate.sh" << 'EOF'
 import re, sys
 steps, delegate = (open(p).read() for p in sys.argv[1:])
 ours = " ".join(re.findall(r'^DENY_\w+ = """(.*?)"""', steps, re.S | re.M)).split()

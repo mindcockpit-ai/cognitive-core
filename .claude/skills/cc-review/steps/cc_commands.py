@@ -18,7 +18,18 @@ from typing import Callable, Dict, Iterable, List, NamedTuple, Optional, Set, Tu
 from cc_base import Json, StepError, conf_value, is_example, kind_of, setting
 from cc_copies import Copies
 
-PACKS = Path(__file__).resolve().parents[2] / "language-packs"
+
+
+def packs_folder(steps: Path) -> Optional[Path]:
+    """The language packs lie beside core/ of the framework. An installed project has none.
+
+    There the same place would be a folder of the reviewed project, so only core/ counts.
+    """
+    core = steps.parents[2]
+    return core.parent / "language-packs" if core.name == "core" else None
+
+
+PACKS = packs_folder(Path(__file__).resolve().parent)
 # The files that mark a project, the most important ones first
 MARKS: Dict[str, List[List[str]]] = {
     "python": [["pyproject.toml", "setup.py", "setup.cfg", "tox.ini", "pytest.ini"]],
@@ -77,7 +88,8 @@ def nearest(path: str, marks: List[List[str]], names: Dict[str, List[str]]) -> O
 
 
 def command_of(pack: str, key: str) -> Optional[str]:
-    command = setting(PACKS / pack / "pack.conf", key) if (PACKS / pack / "pack.conf").is_file() else None
+    conf = PACKS / pack / "pack.conf" if PACKS else None
+    command = setting(conf, key) if conf and conf.is_file() else None
     for wrong, right in CORRECT:
         command = re.sub(wrong, right, command) if command else command
     return command
@@ -97,8 +109,8 @@ def pack_of(path: str, names: Dict[str, List[str]], read: Callable[[str], str]) 
     kind = kind_of(path)
     if kind not in MARKS:
         return "no language pack checks this file type"
-    if not PACKS.is_dir():
-        return "the language packs are not installed here"
+    if not PACKS or not PACKS.is_dir():
+        return "no command for this file type in cognitive-core.conf, and the language packs are not installed here"
     mark = nearest(path, MARKS[kind], names)
     if mark is None and kind not in ("python", "perl"):
         return f"no {' or '.join(m for group in MARKS[kind] for m in group)} above it"
@@ -138,16 +150,16 @@ def pack_of_js(path: str, folder: str, names: Dict[str, List[str]], read: Callab
                 "package.json names no eslint", f"package.json names {'both vitest and jest' if tools else 'no vitest or jest'}")
 
 
-def choose_commands(repo: Path, targets: List[Json], tree: Iterable[str], read: Callable[[str], str]) -> Choice:
+def choose_commands(settings: Json, targets: List[Json], tree: Iterable[str], read: Callable[[str], str]) -> Choice:
     """Sort the changed files by the commands that check them."""
     own: Dict[str, Optional[str]] = {}
     errors: Dict[str, str] = {}
     for word, key in (("lint", "CC_LINT_COMMAND"), ("test", "CC_TEST_COMMAND")):
         try:
-            own[word] = project_setting(repo, key)
+            own[word] = project_setting(settings, key)
         except StepError as error:
             errors[word] = str(error)
-    suffixes = tuple((project_setting(repo, "CC_LINT_EXTENSIONS") or "").split())
+    suffixes = tuple((project_setting(settings, "CC_LINT_EXTENSIONS") or "").split())
     names = by_folder(tree)
     packs: Dict[Tuple[str, str, Optional[str], Optional[str]], List[Json]] = {}
     lint_files, no_code = [], []
@@ -183,9 +195,9 @@ def choose_commands(repo: Path, targets: List[Json], tree: Iterable[str], read: 
     return Choice(checks, no_lint, no_test, no_code, errors)
 
 
-def project_setting(repo: Path, key: str) -> Optional[str]:
+def project_setting(settings: Json, key: str) -> Optional[str]:
     """A command of the project's conf. One that only prints a text is none."""
-    value = conf_value(repo, key)
+    value = conf_value(settings, key)
     return value if value and alternatives(value) else None
 
 

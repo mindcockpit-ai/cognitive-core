@@ -351,7 +351,7 @@ def measure(run: Run) -> Json:
         try:
             targets = [t for t in run.read("scope")["targets"] if not t.get("same_as") and not t.get("special")]
             tree = read_tree(run.repo, run.settings["head"])
-            choice = choose_commands(run.repo, targets, tree,
+            choice = choose_commands(run.settings, targets, tree,
                                      lambda p: read_blobs(run.repo, [tree[p].blob])[tree[p].blob] or "")
             copies = Copies(run, Path(folder).resolve())
             python_changed = any(kind_of(t["path"]) == "python" for t in targets)

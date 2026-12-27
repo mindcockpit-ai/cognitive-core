@@ -75,6 +75,10 @@ SECRETS = [
 EXAMPLES = {"secret", "password", "passwd", "pass", "token", "changeme", "example", "your-token", "your_token"}
 # Variables that no other program gets from us
 PRIVATE_ENV = re.compile(rf"(?i){SECRET_WORD}|_KEY$|_AUTH|^(GH|GITHUB|GIT|ANTHROPIC|CLAUDE|OPENAI|CODEX)_")
+# Variables with the address of a database or a service: tests of a change do not get them either
+SERVICE_ENV = re.compile(r"(?i)_(URL|URI|DSN)$|^(URL|DSN|DB|HOSTALIASES)$|^(PG[A-Z]|DB_|DATABASE|POSTGRES|MYSQL|MARIADB|"
+                         r"MONGO|REDIS|AMQP|RABBITMQ|KAFKA|ELASTIC|MSSQL|ORACLE_|TNS_|SQLALCHEMY|DJANGO_DB|SPRING_|"
+                         r"JDBC|AWS_|AZURE_|GOOGLE_|GCP_|CLOUDSDK_|DOCKER_|KUBE)")
 HIDDEN = "[HIDDEN: possible password or key]"
 
 
@@ -96,31 +100,59 @@ def denied_by(path: str, globs: Iterable[str]) -> Optional[str]:
 
 
 def setting(conf: Path, key: str) -> Optional[str]:
-    """A setting of a conf file, which is read as text and never executed.
+    """A setting of a conf file."""
+    return setting_in(conf.read_text(encoding="utf-8", errors="replace"), key, conf.name)
+
+
+def setting_in(text: str, key: str, name: str) -> Optional[str]:
+    """A setting in the text of a conf file, which is never executed.
 
     The value must be one quoted string. "$1" may stand in it, other variables may not.
     """
-    text = conf.read_text(encoding="utf-8", errors="replace")
+    text = text.replace("\r\n", "\n")
     line = rf"^[ \t]*(?:export[ \t]+)?{key}"
     found = re.findall(line + r"\+?=.*$", text, re.M)
     if not found:
         return None
     value = re.findall(line + r"""=(?:"((?:[^"$`\\]|\\?\$1(?!\d))*)"|'([^']*)')[ \t]*(?:\#.*)?$""", text, re.M)
     if len(found) != 1 or len(value) != 1:
-        raise StepError(f"{key} in {conf.name} cannot be read safely: use one plain quoted string")
+        raise StepError(f"{key} in {name} cannot be read safely: use one plain quoted string")
     return (value[0][0].replace("\\$1", "$1") or value[0][1]).strip()
 
 
-def conf_value(repo: Path, key: str) -> Optional[str]:
-    """A setting of the project."""
-    for name in ("cognitive-core.conf", ".claude/cognitive-core.conf"):
+CONF_FILES = ("cognitive-core.conf", ".claude/cognitive-core.conf")
+
+
+def conf_source(repo: Path, base: str, head: str) -> Json:
+    """Where the settings of a review come from.
+
+    A change must not weaken its own review. So a conf that git knows counts as it is in the base commit,
+    and one that only the change adds does not count yet. Only a conf outside git is read from the folder.
+    """
+    for name in CONF_FILES:
+        sides = [git(repo, "ls-tree", "-z", "--full-tree", commit, "--", name) for commit in (base, head)]
+        if any(sides):
+            if sides[0] and not sides[0].startswith(b"100"):
+                raise StepError(f"{name} is not a plain file in the base commit")
+            return {"file": name, "commit": base if sides[0] else None, "from": "base" if sides[0] else "defaults"}
         if (repo / name).is_file():
-            return setting(repo / name, key)
-    return None
+            return {"file": name, "commit": None, "from": "folder"}
+    return {"file": None, "commit": None, "from": "defaults"}
 
 
-def project_deny(repo: Path) -> List[str]:
-    globs = (conf_value(repo, "CC_DELEGATE_DENY") or "").split()
+def conf_value(settings: Json, key: str) -> Optional[str]:
+    """A setting of the project. `settings` are those of the run."""
+    repo, source = Path(settings["repo"]), settings["conf"]
+    if source["from"] == "defaults":
+        return None
+    if source["from"] == "folder":
+        return setting(repo / source["file"], key)
+    text = git(repo, "show", f"{source['commit']}:{source['file']}").decode("utf-8", "replace")
+    return setting_in(text, key, Path(source["file"]).name)
+
+
+def project_deny(settings: Json) -> List[str]:
+    globs = (conf_value(settings, "CC_DELEGATE_DENY") or "").split()
     for glob in globs:
         if re.search(r"[{}!,;~$\\'\"]|\.\.", glob):
             raise StepError(f"CC_DELEGATE_DENY: '{glob}' is not supported")
@@ -517,12 +549,16 @@ def start(repo: Path, base: str, head: str, profile: Path, out: Path) -> Run:
     if out == root or root in out.parents:
         raise StepError("the run folder must be outside the project")
     head_id = git(root, "rev-parse", "--verify", "--end-of-options", head + "^{commit}").decode().strip()
-    base_id = git(root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}").decode().strip()
-    base_id = git(root, "merge-base", base_id, head_id).decode().split()[0]
+    tip = git(root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}").decode().strip()
+    try:
+        base_id = git(root, "merge-base", tip, head_id).decode().split()[0]
+    except StepError as error:
+        raise StepError(f"{base} and {head} have no common commit") from error
     settings = json.loads(profile.read_text(encoding="utf-8"))
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     run = Run(out)
     run.settings = {"step": "RUN", "format": 1, "status": "OK", "repo": str(root), "base": base_id,
-                    "head": head_id, **settings, "deny": project_deny(root)}
+                    "head": head_id, "conf": conf_source(root, tip, head_id), **settings}
+    run.settings["deny"] = project_deny(run.settings)
     run.save("run", run.settings)
     return run

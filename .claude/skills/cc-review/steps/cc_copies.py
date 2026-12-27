@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional
 
-from cc_base import PRIVATE_ENV, PRIVATE_KEY, Run, git, hide_secrets
+from cc_base import PRIVATE_ENV, SERVICE_ENV, PRIVATE_KEY, Run, git, hide_secrets
 
 MAX_PACKAGES_BYTES = 2 * 1024 ** 3
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
@@ -127,7 +127,8 @@ class Copies:
     def environment(self, copy: Path) -> Dict[str, str]:
         """The variables of the user without private ones, and with the copy in place of the project."""
         own = re.compile(re.escape(str(self.repo)) + r"(?=[/:]|$)")
-        env = {k: own.sub(lambda _: str(copy), v) for k, v in os.environ.items() if not PRIVATE_ENV.search(k)}
+        env = {k: own.sub(lambda _: str(copy), v) for k, v in os.environ.items()
+               if not PRIVATE_ENV.search(k) and not SERVICE_ENV.search(k)}
         temporary = copy.parent / "tmp"
         temporary.mkdir(exist_ok=True)
         env.update(TMPDIR=str(temporary), TERM="dumb", CI="true", PYTHONDONTWRITEBYTECODE="1",

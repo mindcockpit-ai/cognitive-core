@@ -14,7 +14,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 source "${SCRIPT_DIR}/../lib/test-helpers.sh"
 suite_start "44 - Languages of cc- Agents"
 
-STEPS="${ROOT_DIR}/core/cc-steps"
+STEPS="${ROOT_DIR}/core/skills/cc-review/steps"
 SAMPLES="${ROOT_DIR}/tests/fixtures/cc-steps"
 T="$(create_test_dir)"
 T="$(cd "$T" && pwd -P)"
@@ -24,7 +24,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 # ---- The samples ----
 # One line per sample: its name and what is wrong. "wrong and sure" is never allowed.
-python3 -I - "$STEPS" "$SAMPLES" > "$T/samples" <<'PY'
+python3 -I -B - "$STEPS" "$SAMPLES" > "$T/samples" <<'PY'
 import pathlib, sys
 sys.path.insert(0, sys.argv[1])
 import cc_base
@@ -93,7 +93,7 @@ assert_contains "unknown language: the package says that its units are not known
 
 # ---- Hostile input ----
 # Not inside $( ): Bash 3.2 (macOS) reads the backtick in it as the start of a command
-python3 -I - "$STEPS" > "$T/hostile" 2>&1 << 'PY' || true
+python3 -I -B - "$STEPS" > "$T/hostile" 2>&1 << 'PY' || true
 import sys, time
 sys.path.insert(0, sys.argv[1])
 import cc_units

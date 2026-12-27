@@ -13,7 +13,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 source "${SCRIPT_DIR}/../lib/test-helpers.sh"
 suite_start "45 - Commands of cc- Agents"
 
-STEPS="${ROOT_DIR}/core/cc-steps"
+STEPS="${ROOT_DIR}/core/skills/cc-review/steps"
 T="$(create_test_dir)"
 T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
@@ -59,7 +59,7 @@ for x in json.load(open(sys.argv[1]))["results"]:
 state() { (cd "$1" && find . -path ./.git -prune -o \( -type f -exec cksum {} + \) -o \( -type l -exec ls -l {} + \) | sort); }
 
 # ---- One command out of several ----
-python3 -I - "$STEPS" > "$T/parts" <<'EOS'
+python3 -I -B - "$STEPS" > "$T/parts" <<'EOS'
 import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
@@ -177,8 +177,11 @@ collect "$L" "$T/run-old"
 assert_contains "lint: a tool that fails everywhere is not clean" "$(result "$T/run-old" lint)" \
     "failed with exit 2, but every line is also on main; the first ones are shown; 1 lines left out that are also on main ; cannot read the settings"
 assert_contains "tests: a failure in the middle of a command is seen" "$(result "$T/run-old" all)" "OK ; 4 ;"
-echo 3 > "$L/quiet.sh"
+git -C "$L" checkout -q main
 printf 'CC_LINT_COMMAND="bash l.sh $1"\nCC_TEST_COMMAND="bash l.sh x; bash -c :"\n' > "$L/cognitive-core.conf"
+save "$L" conf
+git -C "$L" checkout -q change
+echo 3 > "$L/quiet.sh"
 echo 'case "$1" in quiet*) exit 3 ;; esac' > "$L/l.sh"
 save "$L" quiet
 collect "$L" "$T/run-quiet"

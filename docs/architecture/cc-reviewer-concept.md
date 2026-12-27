@@ -1,6 +1,6 @@
 # cc- agents: abstract steps, first used by cc-reviewer
 
-Status: the steps SCOPE, RULES, GATHER, RELATE, MEASURE, SPLIT, JUDGE (one round), VERIFY and REPORT are built and tested without AI, the rest is planned. Tracked in #460. The current agents stay unchanged, so old and new can be compared.
+Status: the steps SCOPE, RULES, GATHER, RELATE, MEASURE, SPLIT, JUDGE (one round), VERIFY and REPORT are built and tested without AI, the rest is planned. Tracked in #460. The skill `/cc-review` runs them (#465); it is the final reviewer of a project when `CC_REVIEWER` in its `cognitive-core.conf` says `cc-reviewer`. The current agents stay unchanged, so old and new can be compared.
 Builds on the ability types of #195.
 
 ## 1. The idea
@@ -254,6 +254,8 @@ Token counts are recorded beside the cost. If only the cost limit is missed, the
 **Result of stage 1:** `cc-reviewer` found the same 8 of 8 planted faults with 60,000 tokens, calculated cost $0.31 and 5.4 minutes, without a false alarm. All limits are kept. It missed one correct finding of the current agent. The cases were known while the scripts were written, so stage 2 decides. Details: `tests/comparison/reviewer/results/stage-1/comparison.md`.
 
 **Result of stage 2:** on two harder cases with unknown faults and one clean case, `cc-reviewer` found 9 of 9 planted faults, the current agent 8 of 9. It used 57,000 instead of 853,000 tokens, calculated cost $0.30 instead of $0.81, and 5 instead of 39 minutes, without a false alarm. All limits are kept. One run per case, all from this repository. Details: `tests/comparison/reviewer/results/stage-2/comparison.md`.
+
+**Repeated runs:** the three cases of stage 1 were reviewed five times each, 15 runs with 308,000 tokens. All runs were valid, all 45 of 45 planted faults were found, the verdict of each case was always the same, and the clean case never got an error. Remarks nobody planted differ from run to run: one real gap was reported in 2 of 5 runs. So one review is steady for clear faults, but "nothing found" is no proof for small ones.
 
 **Order of the build**, with a stop after each part: 1 collect (done), 2 MEASURE (done, without a layer check), 3 VERIFY and REPORT with handwritten answers (done), 4 one JUDGE round and the comparison (done), 5 PROBE and file requests (not needed so far), 6 stage 2 (done), then `codex`.
 

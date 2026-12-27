@@ -40,6 +40,8 @@ Each case gets one review per agent, with the same request:
 | `invalid` | the run left its copy, or a lint or test command was refused and never ran in another call. Not scored |
 | `no_result` | error, limit reached or no report. Not scored, never "no findings" |
 
+These runs use the scripts directly. In a project the skill `/cc-review` starts them.
+
 A repeat needs a new approval, and both runs are reported.
 
 **Measures:** the four token counts (input, output, cache read, cache creation) summed over all models including helper agents, the cost, and the wall-clock time of the run. Both agents are measured with the same model, client version and measures.

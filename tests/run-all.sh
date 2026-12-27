@@ -61,6 +61,7 @@ suite_pretty_name() {
         43-cc-judge.sh) echo "Judge Step of cc- Agents" ;;
         44-cc-languages.sh) echo "Languages of cc- Agents" ;;
         45-cc-commands.sh) echo "Commands of cc- Agents" ;;
+        46-cc-review.sh) echo "Skill cc-review" ;;
         *) echo "$1" ;;
     esac
 }

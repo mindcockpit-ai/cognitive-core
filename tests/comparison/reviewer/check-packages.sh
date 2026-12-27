@@ -10,8 +10,8 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(git -C "$HERE" rev-parse --show-toplevel)"
-STEPS="${ROOT}/core/cc-steps/cc_steps.py"
-PROFILE="${ROOT}/core/cc-steps/profiles/cc-reviewer.json"
+STEPS="${ROOT}/core/skills/cc-review/steps/cc_steps.py"
+PROFILE="${ROOT}/core/skills/cc-review/steps/profiles/cc-reviewer.json"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cc-packages.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 KEEP="${1:-}"

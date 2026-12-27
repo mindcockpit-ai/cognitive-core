@@ -16,7 +16,7 @@ Everything in one view — what cognitive-core is made of.
 │  HOOKS   │  AGENTS  │  SKILLS  │  EXTENSION PACKS                        │
 │  (safety)│  (team)  │  (tasks) │                                         │
 │          │          │          │  ┌─────────────┐  ┌─────────────┐       │
-│  15 hooks│ 10 agents│ 22 skills│  │ 11 Language │  │ 3 Database  │       │
+│  15 hooks│ 10 agents│ 23 skills│  │ 11 Language │  │ 3 Database  │       │
 │          │          │          │  │ Packs       │  │ Packs       │       │
 │          │          │          │  └─────────────┘  └─────────────┘       │
 ├──────────┴──────────┴──────────┴─────────────────────────────────────────┤

@@ -963,7 +963,25 @@ Map issue labels and affected file types to agents:
 | Architecture decisions or new workflows | `@solution-architect` | Design review needed |
 | `area:cicd` label | `@project-coordinator` | CI/CD pipeline coordination |
 
-Always include `@code-standards-reviewer` for final review regardless of other selections.
+Always include the final reviewer, regardless of other selections. `CC_REVIEWER` in `cognitive-core.conf` names it:
+
+```bash
+# Final reviewer: load the settings here, no variable is kept from an earlier call
+unset CC_REVIEWER
+source ./cognitive-core.conf 2>/dev/null || source ./.claude/cognitive-core.conf || exit 1
+case "${CC_REVIEWER:-code-standards-reviewer}" in
+  code-standards-reviewer) FINAL_REVIEW="@code-standards-reviewer: final review before the merge" ;;
+  cc-reviewer)
+    FINAL_REVIEW="/cc-review: final review before the merge"
+    if [ ! -f .claude/skills/cc-review/SKILL.md ] && [ ! -f .cognitive-core/skills/cc-review/SKILL.md ]; then
+      echo "WARNING: CC_REVIEWER is cc-reviewer, but the skill cc-review is not installed: add cc-review to CC_SKILLS and run update.sh"
+    fi ;;
+  *) echo "ERROR: CC_REVIEWER '${CC_REVIEWER}' is not supported (allowed: code-standards-reviewer, cc-reviewer)"; exit 1 ;;
+esac
+echo "$FINAL_REVIEW"
+```
+
+Write this line as the last one of `<agents>`. On the error, stop and tell the user. On the warning, tell the user unless the skill comes from the plugin. Never write the other reviewer instead.
 
 #### Step 5: Load Conventions
 
@@ -1053,7 +1071,7 @@ Implement GitHub issue #<N>: <TITLE>
 2. Imperative mood throughout — no "please", "could you", "it would be nice"
 3. `<constraints>` section appears BOTH before `<context>` AND key constraints reiterated in `<after_implementation>`
 4. Every acceptance criterion from the issue appears in `<acceptance_criteria>`
-5. At least one agent in `<agents>` section (minimum: `@code-standards-reviewer`)
+5. At least one entry in `<agents>` section (minimum: the final reviewer from `CC_REVIEWER`)
 6. Run `validate-prompt.sh` with zero warnings (advisory — does not block generation)
 
 #### Step 7a: Validate Generated Prompt

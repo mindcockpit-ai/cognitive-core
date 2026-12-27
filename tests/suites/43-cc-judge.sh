@@ -14,7 +14,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 source "${SCRIPT_DIR}/../lib/test-helpers.sh"
 suite_start "43 - Judge Step of cc- Agents"
 
-STEPS="${ROOT_DIR}/core/cc-steps/cc_steps.py"
+STEPS="${ROOT_DIR}/core/skills/cc-review/steps/cc_steps.py"
 T="$(create_test_dir)"
 T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
@@ -77,8 +77,11 @@ save before
 git -C "$P" checkout -q -b change
 printf 'echo one\nmail team@shop.example < /etc/motd\n' > "$P/a.sh"
 save change
+# A conf that git does not know, so its text in the folder counts
+echo cognitive-core.conf > "$P/.git/info/exclude"
+: > "$P/cognitive-core.conf"
 python3 -I "$STEPS" collect --repo "$P" --out "$T/run" --skip-measure \
-    --profile "${ROOT_DIR}/core/cc-steps/profiles/cc-reviewer.json" > /dev/null
+    --profile "${ROOT_DIR}/core/skills/cc-review/steps/profiles/cc-reviewer.json" > /dev/null
 
 # judge <mode> [budget]: sets RC, OUT, CALLS and VERDICT
 judge() {
@@ -142,7 +145,7 @@ expect model 1 "another model answered: claude-other-9"
 expect crash 1 "client 'claude' failed (exit 1): cannot sign in"
 expect expensive 1 "question Q8 is not answered" 0.5
 
-python3 -I - "${ROOT_DIR}/core/cc-steps" "$T" > "$T/slow" 2>&1 << 'EOF'
+python3 -I -B - "${ROOT_DIR}/core/skills/cc-review/steps" "$T" > "$T/slow" 2>&1 << 'EOF'
 import os, sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
@@ -169,7 +172,10 @@ refused() { # label reason args...
     assert_contains "${label}: refused" "${RC}|${OUT}" "$reason"
 }
 refused "model alias" "1|cc_steps: 'sonnet' is not a full model id" --client claude --model sonnet --budget 1
-refused "budget 0" "1|cc_steps: the budget must be above 0" --client claude --model claude-test-1 --budget 0
+refused "budget 0" "1|cc_steps: the budget must be above 0 and at most 20" --client claude --model claude-test-1 --budget 0
+for budget in nan inf 21; do
+    refused "budget ${budget}" "1|cc_steps: the budget must be above 0 and at most 20" --client claude --model claude-test-1 --budget "$budget"
+done
 refused "unknown client" "invalid choice" --client other --model claude-test-1 --budget 1
 refused "--show" "0|claude -p --model claude-test-1 --tools ''" --client claude --model claude-test-1 --budget 1 --show
 assert_eq "refused and --show: nothing was called" "0" "$(find "$STUB" -name 'call-*' | wc -l | tr -d ' ')"

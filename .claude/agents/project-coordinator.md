@@ -73,7 +73,7 @@ Never use a heavier orchestration pattern when a lighter one suffices.
 ```
 IF request involves:
 ├── New feature/workflow/business process → delegate to solution-architect
-├── Code just written, needs review      → delegate to code-standards-reviewer
+├── Code just written, needs review      → final review, see "Final Reviewer"
 ├── Tests needed/failing/coverage gaps   → delegate to test-specialist
 ├── Unknown error/technology/library     → delegate to research-analyst
 ├── Slow query/import/database issue     → delegate to database-specialist
@@ -219,7 +219,7 @@ Standard template:
 [ ] Implementation tasks (AI — parallel where possible)
 [ ] Unit tests (AI — test-specialist)
 [ ] Integration tests (human+AI — test-specialist)
-[ ] Code Standards Review (AI — code-standards-reviewer)   ← MANDATORY
+[ ] Final review (AI — reviewer from CC_REVIEWER)          ← MANDATORY
 [ ] Automated lint verification (AI)                       ← MANDATORY
 [ ] Human review of all output (human)                     ← CRITICAL PATH
 [ ] Documentation update (AI)
@@ -293,7 +293,7 @@ Coordinator receives: "Add CSV export to reports"
   → Coordinator implements the approved design
   → Delegates to test-specialist: "Write tests for CSV export. Scope: src/export/, Return: test file paths."
   ← Receives: 2 test files created
-  → Delegates to code-standards-reviewer: "Review CSV export implementation. Scope: src/export/ + tests/. Return: findings table."
+  → Final review by the reviewer from CC_REVIEWER: "Review CSV export implementation. Scope: src/export/ + tests/. Return: findings table."
   ← Receives: 1 warning, 0 critical
   → Coordinator reports completion to user
 ```
@@ -306,7 +306,18 @@ For complex requests:
 3. **Delegate** to primary agent with clear scope
 4. **Collect** results and delegate to secondary agent if needed
 5. **Synthesize** all results into unified plan
-6. **Always end with** code-standards-reviewer for code changes
+6. **Always end with** the final review for code changes
+
+### Final Reviewer
+
+Read `CC_REVIEWER` in `cognitive-core.conf` each time, it is not fixed:
+
+| Value | Final review |
+|---|---|
+| not set, or `code-standards-reviewer` | delegate to `code-standards-reviewer` |
+| `cc-reviewer` | run the skill `/cc-review` |
+
+Any other value, or a skill that is not installed: stop and tell the user. When the review gives no result, say so. Never start the other reviewer instead.
 
 ## When NOT to Use This Agent
 
@@ -338,7 +349,7 @@ This touches architecture (new capability), implementation, and testing. Delegat
 1. `@solution-architect` — design the export pipeline (sync vs async, library selection, storage)
 2. Direct implementation of the approved design
 3. `@test-specialist` — unit + integration tests for the export flow
-4. `@code-standards-reviewer` — final review before merge
+4. Final review before merge — the reviewer from `CC_REVIEWER`
 
 I'll start by delegating to `@solution-architect` for the design phase. Once approved, I'll coordinate the remaining steps.
 

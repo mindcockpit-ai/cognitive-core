@@ -1,6 +1,6 @@
 # cc- agents: input and output of each step
 
-Status: SCOPE, RULES, GATHER, RELATE, MEASURE, SPLIT, JUDGE (one round), VERIFY and REPORT are built (`core/cc-steps/`), the other steps are a draft. Tracked in #460. Belongs to [cc-reviewer-concept.md](cc-reviewer-concept.md).
+Status: SCOPE, RULES, GATHER, RELATE, MEASURE, SPLIT, JUDGE (one round), VERIFY and REPORT are built (`core/skills/cc-review/steps/`), the other steps are a draft. Tracked in #460. Belongs to [cc-reviewer-concept.md](cc-reviewer-concept.md).
 
 ## 1. Who prepares input for whom
 
@@ -64,6 +64,10 @@ From the profile and the context. No AI output can change it.
 ```
 
 The questions are asked in the order given. `deny` holds the project's own additions to the deny list.
+
+**Where the settings come from:** `cognitive-core.conf` is read from the base commit, not from the change, so a change cannot weaken its own review. When git does not track the file, the one in the folder counts. When only the change adds it, the defaults count. The file is read as text and never executed, and environment variables do not count. `run.json` records the file and the commit under `conf`.
+
+**The start script of `/cc-review` (`cc_review.py`)** finds the base branch, runs all steps with one call per package, and says what the result means for the merge: `PASS`, `FAIL`, or a person decides. It prints the command that records the result and never runs it. Exit code 0: the review is complete, 1: no result, 2: refused before any AI call.
 
 ### 1 SCOPE (script)
 
@@ -229,6 +233,7 @@ The package is split only when it is larger than the limit. A target that does n
 - `needs` names at most 5 files the AI would have to see. In version 1 they are only reported, to learn whether more rounds are worth it. `requests` belongs to PROBE and is not asked for yet.
 - Invalid form: one more try with the error message. A failed client, a used-up limit or an answer from another model is not repeated and gives `FAILED`.
 - The client runs in an empty folder, without variables that can hold keys. `judge.json` records tokens, cost and time of every call.
+- **Limit:** above 0 and at most 20 USD or 5,000,000 tokens. When a call ends without a number for its use, the whole rest counts as spent.
 - **Allowed clients:** `CC_REVIEW_CLIENTS="claude codex"` in the project's `cognitive-core.conf`. Without it only `claude` is allowed. No client ever replaces another one.
 
 | | `claude` | `codex` |

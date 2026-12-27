@@ -40,8 +40,8 @@ cp "$P/lib/new.sh" "$P/copy/new.sh"
 save change
 
 RC=0
-python3 -I "${ROOT_DIR}/core/cc-steps/cc_steps.py" collect --repo "$P" --out "$T/run" --skip-measure \
-    --profile "${ROOT_DIR}/core/cc-steps/profiles/cc-reviewer.json" > /dev/null || RC=$?
+python3 -I "${ROOT_DIR}/core/skills/cc-review/steps/cc_steps.py" collect --repo "$P" --out "$T/run" --skip-measure \
+    --profile "${ROOT_DIR}/core/skills/cc-review/steps/profiles/cc-reviewer.json" > /dev/null || RC=$?
 assert_eq "collect: exit 0" "0" "$RC"
 
 # The cases: each one changes a good answer, runs "finish" and prints one line
@@ -168,7 +168,7 @@ go("report text", answer(finding()), show=lambda d, t: "- **error** `backup.sh:1
 for result in results:
     print(result.result())
 EOF
-python3 -I "$T/cases.py" "${ROOT_DIR}/core/cc-steps/cc_steps.py" "$T/run" > "$T/result" 2>&1 || true
+python3 -I "$T/cases.py" "${ROOT_DIR}/core/skills/cc-review/steps/cc_steps.py" "$T/run" > "$T/result" 2>&1 || true
 
 cat > "$T/expected" << 'EOF'
 clean: 0 ok, 0 confirmed, 0 unconfirmed

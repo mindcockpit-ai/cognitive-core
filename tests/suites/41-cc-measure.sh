@@ -13,7 +13,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 source "${SCRIPT_DIR}/../lib/test-helpers.sh"
 suite_start "41 - Measure Step of cc- Agents"
 
-STEPS="${ROOT_DIR}/core/cc-steps/cc_steps.py"
+STEPS="${ROOT_DIR}/core/skills/cc-review/steps/cc_steps.py"
 T="$(create_test_dir)"
 T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
@@ -32,9 +32,16 @@ save() {
     git -C "$1" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false \
         -c core.hooksPath=/dev/null commit -q -m "$2"
 }
+# The settings of a review come from the main branch: main_conf <repo> <text>, no text = no conf
+main_conf() {
+    git -C "$1" worktree add -q --force "$T/main-folder" main
+    if [ -n "$2" ]; then printf '%s\n' "$2" > "$T/main-folder/cognitive-core.conf"; else rm "$T/main-folder/cognitive-core.conf"; fi
+    save "$T/main-folder" "conf"
+    git -C "$1" worktree remove --force "$T/main-folder"
+}
 profile() {
     python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); d["limits"].update(json.loads(sys.argv[2])); json.dump(d, open(sys.argv[3], "w"))' \
-        "${ROOT_DIR}/core/cc-steps/profiles/cc-reviewer.json" "$1" "$T/profile.json"
+        "${ROOT_DIR}/core/skills/cc-review/steps/profiles/cc-reviewer.json" "$1" "$T/profile.json"
 }
 # collect <repo> <run folder> [PATH]: sets RC
 collect() {
@@ -158,7 +165,7 @@ assert_eq "many tests: all code, every failure, bounded output" "True OK True 30
 assert_eq "background processes of a test do not survive" "no" "$([ -e "$LOGS/survivor" ] && echo yes || echo no)"
 
 # ---- How a single test is started ----
-python3 -I - "${ROOT_DIR}/core/cc-steps" > "$T/plans" << 'EOF'
+python3 -I -B - "${ROOT_DIR}/core/skills/cc-review/steps" > "$T/plans" << 'EOF'
 import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
@@ -179,16 +186,14 @@ bash run.sh -> ['bash', '-e', '-o', 'pipefail', '-c', 'bash run.sh'] []" "$(cat 
 
 # ---- Nothing configured, or nothing that can be read ----
 git -C "$P" checkout -q change
-rm "$P/cognitive-core.conf"
-save "$P" "no conf"
+main_conf "$P" ""
 profile '{}'
 collect "$P" "$T/run-none"
 assert_eq "no commands: NOT_RUN with a reason" "[('NOT_RUN', 'no lint command is configured'), ('NOT_RUN', 'no test command is configured')]" \
     "$(q "$T/run-none" "[(x['status'], x['reason'].split('. ')[0]) for x in d['results']]")"
 assert_contains "no commands: the files are named" "$(q "$T/run-none" "d['results'][0]['reason']")" "src/price.sh"
-# shellcheck disable=SC2016  # the text goes into the conf as it is
-printf 'CC_LINT_COMMAND="$(touch %s) lint"\nCC_TEST_COMMAND="no-such-program"\n' "$T/conf-was-run" > "$P/cognitive-core.conf"
-save "$P" "strange conf"
+main_conf "$P" "CC_LINT_COMMAND=\"\$(touch $T/conf-was-run) lint\"
+CC_TEST_COMMAND=\"no-such-program\""
 collect "$P" "$T/run-strange"
 assert_contains "strange lint command: NOT_RUN" "$(q "$T/run-strange" "d['results'][0]['status'] + d['results'][0]['reason']")" "NOT_RUNCC_LINT_COMMAND in cognitive-core.conf cannot be read safely"
 assert_eq "strange lint command: never run" "no" "$([ -e "$T/conf-was-run" ] && echo yes || echo no)"

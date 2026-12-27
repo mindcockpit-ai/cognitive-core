@@ -63,17 +63,26 @@ def run_step(run: Run, name: str) -> Json:
         raise StepError(f"{name}: {reason}") from error
 
 
+def skip_measure(run: Run) -> None:
+    run.save("measure", {"step": "MEASURE", "format": 1, "status": "NOT_RUN", "reason": "lint and tests not run",
+                         "results": [{"id": "X1", "tool": "lint and tests", "status": "NOT_RUN", "exit": None,
+                                      "output": "", "reason": "switched off for this run"}]})
+
+
 def collect(args: argparse.Namespace) -> None:
     run = start(args.repo, args.base, args.head, args.profile, args.out)
     if not run_step(run, "scope")["targets"]:
         print("nothing to review")
         return
+    fill(run, args.skip_measure)
+
+
+def fill(run: Run, without_tools: bool) -> None:
+    """All steps between SCOPE and JUDGE, with a word on every gap."""
     for name in ("rules", "gather", "relate"):
         run_step(run, name)
-    if args.skip_measure:
-        run.save("measure", {"step": "MEASURE", "format": 1, "status": "NOT_RUN", "reason": "lint and tests not run",
-                             "results": [{"id": "X1", "tool": "lint and tests", "status": "NOT_RUN", "exit": None,
-                                          "output": "", "reason": "switched off for this run"}]})
+    if without_tools:
+        skip_measure(run)
     else:
         run_step(run, "measure")
     result = run_step(run, "split")
