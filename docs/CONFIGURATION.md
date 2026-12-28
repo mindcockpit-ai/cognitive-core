@@ -96,9 +96,10 @@ Available skills: `session-resume`, `session-sync`, `code-review`, `pre-commit`,
 | `CC_REVIEWER` | enum | `"code-standards-reviewer"` | Final reviewer before a merge. Options: `code-standards-reviewer`, `cc-reviewer` (skill `/cc-review`, needs `cc-review` in `CC_SKILLS` and the client `claude`) |
 | `CC_REVIEW_MODEL` | string | tested default | Full model id for `/cc-review` |
 | `CC_REVIEW_BUDGET` | number | `"2"` | Limit per review in USD, at most 20 |
+| `CC_REVIEW_PACKAGE_KB` | number | `"80"` | Size limit of a package for one AI call, 40 to 150. A file that does not fit is not reviewed; `/cc-review` names it before the first call, with the value that is enough. Above 150 a person has to read it |
 | `CC_REVIEW_RUN_TOOLS` | bool | `"false"` | Let `/cc-review` run lint and tests of the branch. They run with your rights and network |
 
-The three `CC_REVIEW_*` settings and `CC_DELEGATE_DENY` are read from the main branch, so a change cannot weaken its own review. Projects whose `CLAUDE.md` still names `code-standards-reviewer` as mandatory hear about another reviewer at session start (Claude Code only; on other platforms edit the line by hand).
+The four `CC_REVIEW_*` settings and `CC_DELEGATE_DENY` are read from the main branch, so a change cannot weaken its own review. Projects whose `CLAUDE.md` still names `code-standards-reviewer` as mandatory hear about another reviewer at session start (Claude Code only; on other platforms edit the line by hand).
 
 ### Hooks
 

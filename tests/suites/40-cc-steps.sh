@@ -181,7 +181,7 @@ assert_contains "relate: a missing test is said" "$(q "$R" related "d['not_found
 
 # ---- SPLIT ----
 text="$(q "$R" package-P1 "d['text']")"
-assert_eq "split: one package with its real size" "True" "$(q "$R" package-P1 "d['bytes'] == len(d['text'].encode()) <= 40000")"
+assert_eq "split: one package with its real size" "True" "$(q "$R" package-P1 "d['bytes'] == len(d['text'].encode()) <= 80000")"
 assert_contains "split: all questions" "$(q "$R" package-P1 "[c for c in d['contains'] if c[0] == 'Q']")" \
     "['Q9', 'Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8']"
 assert_contains "split: lint and tests that did not run are said" "$text" "MEASURE: lint and tests not run"
@@ -202,10 +202,10 @@ limited() {
     python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); d["limits"].update(json.loads(sys.argv[2])); json.dump(d, open(sys.argv[3], "w"))' \
         "$PROFILE" "$1" "$T/profile.json"
 }
-limited '{"package_bytes": 4500}'
+limited '{"package_bytes": 4750}'
 collect "$P" "$T/small" "$T/profile.json"
 assert_eq "limit: several packages, none too large" "True" \
-    "$(python3 -I -c 'import json,glob,sys; p=[json.load(open(f)) for f in glob.glob(sys.argv[1]+"/package-P*.json")]; print(len(p) > 1 and all(len(x["text"].encode()) <= 4500 for x in p))' "$T/small")"
+    "$(python3 -I -c 'import json,glob,sys; p=[json.load(open(f)) for f in glob.glob(sys.argv[1]+"/package-P*.json")]; print(len(p) > 1 and all(len(x["text"].encode()) <= 4750 for x in p))' "$T/small")"
 assert_eq "limit: every reviewed file is in exactly one package" "True" \
     "$(python3 -I -c '
 import json, glob, sys
@@ -213,6 +213,23 @@ load = lambda n: json.load(open(sys.argv[1] + "/" + n))
 sent = sorted(t for f in glob.glob(sys.argv[1] + "/package-P*.json") for t in json.load(open(f))["targets"])
 blocked = {w["target"] for w in load("material.json")["withheld"]}
 print(sent == sorted(t["id"] for t in load("scope.json")["targets"] if "same_as" not in t and t["id"] not in blocked))' "$T/small")"
+assert_eq "limit: each package names the reviewed files of the others and not its own" "True" \
+    "$(python3 -I -c '
+import json, glob, sys
+load = lambda n: json.load(open(sys.argv[1] + "/" + n))
+path = {t["id"]: t["path"] for t in load("scope.json")["targets"]}
+packages = [json.load(open(f)) for f in glob.glob(sys.argv[1] + "/package-P*.json")]
+good = []
+for p in packages:
+    listed = p["text"].split("# Other files of this change")[1].split("# The change")[0]
+    for other in packages:
+        for t in other["targets"]:
+            named = ": " + path[t] + " (" in listed
+            good.append(not named if other is p else named or "more files are not listed" in listed)
+print(all(good) and len(good) > 4)' "$T/small")"
+assert_not_contains "limit: one package has no list of others" "$text" "Other files of this change"
+assert_not_contains "limit: withheld files are not in the list" \
+    "$(q "$T/small" package-P1 "d['text'].split('Other files of this change')[1].split('# The change')[0]")" "passwords.txt"
 B="$T/big"
 new_repo "$B"
 echo a > "$B/a.sh"
@@ -225,7 +242,8 @@ echo "echo b" > "$B/a.sh"
 git -C "$B" mv first.txt second.txt
 save "$B" change
 collect "$B" "$T/run-big"
-assert_contains "limit: a file that is too large is said" "$OUT" "left out for size: large.sh"
+assert_contains "limit: a file that is too large is said" "$OUT" "WARNING: the AI will not see these files, they are too large for a package: large.sh"
+assert_contains "limit: the package says so too" "$(q "$T/run-big" package-P1 "d['text']")" "- in no package, too large: large.sh"
 assert_eq "limit: and makes the package PARTIAL" "PARTIAL ['T1', 'T3']" "$(q "$T/run-big" package-P1 "d['status'] + ' ' + str(d['targets'])")"
 assert_eq "scope: a renamed file keeps its old name" "['first.txt']" \
     "$(q "$T/run-big" scope "[t['old_path'] for t in d['targets'] if t['change'] == 'renamed']")"

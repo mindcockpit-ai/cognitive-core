@@ -32,6 +32,7 @@ bash .claude/skills/cc-review/cc-review.sh          # other platforms: .cognitiv
 | `--show` | Collect everything, call no AI. Prints the number of packages: each one is an AI call |
 | `--base <branch>` | Compare with this branch, for example for a pull request on top of another one |
 | `--budget <usd>`, `--model <id>` | For this review only |
+| `--package-kb <n>` | Size limit of a package for this review, 40 to 150 |
 | `--run-tools` | Also run lint and tests, see below |
 
 | Exit | Meaning |
@@ -42,7 +43,11 @@ bash .claude/skills/cc-review/cc-review.sh          # other platforms: .cognitiv
 
 On exit 1 or 2 tell the user. **Never start another reviewer on your own**, and never report a review that did not happen.
 
-A normal change is one package, about 12,000 to 30,000 tokens. With more than about 10 packages, tell the user the number and ask before the review.
+A normal change is one package, about 12,000 to 30,000 tokens. A large one becomes several: each names the changed files of the others, and one last call compares them, with the open questions and the changed files the AI asked for (up to 150 KB). When that call fails, the findings stay, but a person decides.
+
+`WARNING: the AI will not see these files` comes before the first call: a file is larger than a package, so the review ends without a result. For a large change run `--show` first, it costs nothing, and use the `--package-kb` value from the message, or tell the user.
+
+With more than about 10 packages, tell the user the number and ask before the review.
 
 ## After the Review
 
@@ -69,6 +74,7 @@ In `cognitive-core.conf`. They are read from the **main branch**, so that a chan
 | `CC_REVIEWER` | `code-standards-reviewer` | Final reviewer of the workflow: `code-standards-reviewer` or `cc-reviewer` |
 | `CC_REVIEW_MODEL` | `claude-sonnet-5-6` | Full model id |
 | `CC_REVIEW_BUDGET` | `2` | Limit per review in USD, at most 20 |
+| `CC_REVIEW_PACKAGE_KB` | `80` | Size limit of a package, 40 to 150 |
 | `CC_REVIEW_RUN_TOOLS` | `false` | Run lint and tests |
 | `CC_DELEGATE_DENY` | *(empty)* | Files that must never leave the machine, shared with the skill `delegate` |
 

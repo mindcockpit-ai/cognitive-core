@@ -50,6 +50,14 @@ elif mode == "names":
     answers[0].update(result="findings", findings=[dict(finding, problem="See private/notes.sh and notes.sh too")])
 elif mode == "open":
     answers[1].update(result="cannot_tell", reason="the caller is missing")
+elif mode.startswith("parts"):
+    joins = "did not fit into one message" in prompt
+    if joins and mode == "parts-crash":
+        sys.exit("cannot sign in")
+    if not joins or mode == "parts-open":
+        next(a for a in answers if a["question"] == "Q4").update(result="cannot_tell", reason="tests not shown")
+    if joins and mode == "parts-error":
+        answers[0].update(result="findings", findings=[dict(finding, severity="error", path="src/long3.sh", line=5, quote="long file")])
 elif mode == "crash":
     sys.exit("cannot sign in")
 elif mode == "slow":
@@ -58,7 +66,9 @@ elif mode == "slow":
 model = arg("--model")
 out = {"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "total_cost_usd": 0.02,
        "modelUsage": {model: {"inputTokens": 10, "outputTokens": 20}}}
-out.update({"result": "All fine."} if mode == "text" else {"structured_output": {"answers": answers, "needs": []}})
+joins = "did not fit into one message" in prompt
+needs = [{"path": p, "reason": "to compare"} for p in ("src/long3.sh", *(["private/notes.sh", "gone.sh"] if mode == "parts-gone" or mode == "parts-late" and joins else []))] if mode.startswith("parts") else []
+out.update({"result": "All fine."} if mode == "text" else {"structured_output": {"answers": answers, "needs": needs}})
 print(json.dumps(out))
 EOF
 chmod +x "$T/bin/"*
@@ -361,7 +371,71 @@ for i in 1 2 3 4; do
 done
 save "$P" large
 review ok
-assert_eq "large: several packages, several calls" "yes" "$([ "$CALLS" -gt 1 ] && echo yes || echo "no: ${CALLS}")"
+assert_eq "large: two packages and one call that compares them" "0|3" "${RC}|${CALLS}"
+assert_contains "large: said before the calls" "$OUT" "P3: compares the packages, made from their answers"
+assert_contains "large: nothing found is a PASS" "$OUT" "Result for the merge: PASS"
+review parts
+LAST="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["prompt"])' "$STUB/call-3")"
+assert_contains "parts: an open question that the last call answers is settled" "${CALLS}|${OUT}" "Result for the merge: PASS"
+assert_not_contains "parts: and is not reported" "$OUT" "tests not shown"
+assert_contains "parts: the last call gets the open questions" "$LAST" "- P1, Q4: tests not shown"
+assert_contains "parts: and the file that was asked for" "$LAST" "+900| echo line 3 899 of a long file"
+assert_not_contains "parts: and no other file" "$LAST" "echo line 1 5 of"
+assert_eq "parts: is asked only what needs all parts" "Q4 Q8" "$(grep -oE '^Q[0-9]' <<< "$LAST" | tr '\n' ' ' | sed 's/ $//')"
+assert_not_contains "parts: the shown one is not named" "$OUT" "the AI would need src/long3.sh"
+review parts-open
+no_command "parts, still open" "question Q4 has no answer"
+assert_eq "parts, still open: said once" "1" "$(grep -c '^- question Q4 has no answer' <<< "$OUT")"
+review parts-crash
+no_command "parts, last call failed" "the packages were not compared with each other"
+assert_eq "parts, last call failed: the review still counts" "0|3" "${RC}|${CALLS}"
+review parts-error
+assert_contains "parts, error in the last call: FAIL" "$OUT" "--result FAIL"
+review parts --budget 0.04
+no_command "parts, budget used up before the last call" "the packages were not compared with each other: no answer: the budget is used up"
+mkdir -p "$P/private"; echo "customer list" > "$P/private/notes.sh"
+save "$P" hidden-in-large
+main_conf "$(printf 'CC_REVIEW_MODEL="claude-test-1"\nCC_DELEGATE_DENY="private/"')"
+git -C "$P" checkout -q large
+review parts-gone
+no_command "parts, a changed file that is withheld" "question Q4 has no answer"
+assert_contains "parts, a file that was never shown: named" "$OUT" "the AI would need gone.sh"
+assert_contains "parts, a file that was never shown: the last call knows it" "$(cat "$STUB/call-3")" "Asked for, but not shown: private/notes.sh, gone.sh"
+review parts-late
+no_command "parts, only the last call asks for a withheld file" "question Q4 has no answer"
+review parts-gone
+assert_not_contains "parts, a file that was never shown: the shown one is not" "$OUT" "the AI would need src/long3.sh"
+assert_contains "parts: withheld is said" "$OUT" "not shown to the AI: private/notes.sh"
+assert_not_contains "parts: a withheld file is not sent, also when the AI asks for it" "$(cat "$STUB"/call-*)" "customer list"
+git -C "$P" reset -q --hard HEAD~1
+
+# ---- Size of a package ----
+review ok --package-kb 150
+assert_eq "size: option, one package" "1" "$CALLS"
+main_conf "$(printf 'CC_REVIEW_MODEL="claude-test-1"\nCC_REVIEW_PACKAGE_KB="150"')"
+git -C "$P" checkout -q large
+review ok
+assert_contains "size: setting of the main branch" "${CALLS}|${OUT}" "packages up to 150 KB"
+review ok --package-kb 80
+assert_eq "size: the option counts before the setting" "3" "$CALLS"
+for size in 39 151 80.5 x 0; do
+    review ok "--package-kb=$size"
+    assert_contains "size ${size}: refused" "${RC}|${CALLS}|${OUT}" "2|0|cc-review: CC_REVIEW_PACKAGE_KB: '${size}' is not a whole number from 40 to 150"
+done
+cat "$P/src/"long[12].sh > "$P/src/both.sh"
+save "$P" both
+review ok --show --package-kb 40
+assert_contains "size: a file that is too large is named" "$OUT" "they are too large for a package: src/both.sh"
+needed="$(sed -nE 's/.* ([0-9]+) KB are enough.*/\1/p' <<< "$OUT")"
+review ok --show --package-kb "${needed:-40}"
+assert_not_contains "size: the value of the advice is enough (${needed})" "$OUT" "WARNING"
+cat "$P/src/"long*.sh "$P/src/"long*.sh > "$P/src/both.sh"
+save "$P" both
+review ok --show
+assert_contains "size: no setting helps" "$OUT" "a person has to read them"
+git -C "$P" reset -q --hard HEAD~2
+main_conf 'CC_REVIEW_MODEL="claude-test-1"'
+git -C "$P" checkout -q large
 review crash
 assert_eq "limit: a call without a number uses it up" "1|1" "${RC}|${CALLS}"
 git -C "$P" checkout -q change

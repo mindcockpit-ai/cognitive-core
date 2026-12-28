@@ -102,7 +102,7 @@ The profile is what makes the steps a reviewer. It is short:
   steps:      SCOPE RULES GATHER RELATE MEASURE SPLIT JUDGE PROBE VERIFY REPORT
   scope:      changes against the main branch
   measure:    lint, matching tests, layer check
-  split:      one package, more only above 40 KB
+  split:      one package, more only above 80 KB (then one more call compares them)
   probe:      one round of JUDGE first, more only if the comparison shows the need
   questions:  Q9 open         Which problems do you see? (asked first)
               Q1 errors       Can it fail, and is the failure handled?
