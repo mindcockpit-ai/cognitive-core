@@ -5,7 +5,8 @@ Usage: python3 -I adr-score.py ADR.md
 Reads every "## Dn" section's matrix (Option | Gates | 5 new scores | New |
 4 legacy scores | Legacy), verifies the printed totals, and prints per
 decision: winner, margin, tie set, robustness, flips at +-0.05 and +-0.10,
-equal and ROC winners, critical weight, and the legacy winner. Stdlib only.
+equal and ROC winners, critical weight, and the legacy winner. The five legacy
+columns are optional (ADR-001 only). Stdlib only.
 Exit 1 when a printed total does not match the computed one.
 """
 import argparse
@@ -21,7 +22,7 @@ EQUAL = [0.2] * 5
 NAMES = ["Eff", "Ver", "Pars", "Neut", "SecM"]
 TIE_MARGIN = 0.20
 
-Row = Tuple[Optional[List[float]], List[float], str, str]
+Row = Tuple[Optional[List[float]], Optional[List[float]], str, str]
 
 
 def total(w: List[float], s: List[float]) -> float:
@@ -70,10 +71,10 @@ def parse(path: Path) -> Dict[str, Dict[str, Row]]:
                 section = m.group(1) if m else None
                 continue
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            if section and len(cells) == 13 and cells[1].split(" ")[0] in ("pass", "fail"):
+            if section and len(cells) in (8, 13) and cells[1].split(" ")[0] in ("pass", "fail"):
                 new = None if cells[1].startswith("fail") else [float(num(c)) for c in cells[2:7]]
-                legacy = [float(num(c)) for c in cells[8:12]]
-                sections.setdefault(section, {})[num(cells[0])] = (new, legacy, num(cells[7]), num(cells[12]))
+                legacy = [float(num(c)) for c in cells[8:12]] or None
+                sections.setdefault(section, {})[num(cells[0])] = (new, legacy, num(cells[7]), num(cells[-1]))
     return sections
 
 
@@ -83,7 +84,7 @@ def report(section: str, rows: Dict[str, Row]) -> int:
         if new and f"{total(NEW, new):.2f}" != p_new:
             print(f"{section}: {name}: printed {p_new}, computed {total(NEW, new):.2f}")
             rc = 1
-        if f"{total(LEGACY, leg):.2f}" != p_leg:
+        if leg and f"{total(LEGACY, leg):.2f}" != p_leg:
             print(f"{section}: {name}: legacy printed {p_leg}, computed {total(LEGACY, leg):.2f}")
             rc = 1
     opts = {k: v[0] for k, v in rows.items() if v[0]}
@@ -97,12 +98,13 @@ def report(section: str, rows: Dict[str, Row]) -> int:
     tie_set = sorted(set(ties), key=lambda k: -total(NEW, opts[k]))
     alt = [winner(opts, EQUAL), winner(opts, ROC)]
     robust = "Robust" if len(tie_set) == 1 and win in alt else "Tie"
-    leg_win = max(rows, key=lambda k: total(LEGACY, rows[k][1]))
+    legacy = {k: total(LEGACY, v[1]) for k, v in rows.items() if v[1]}
+    leg_win = max(legacy, key=lambda k: legacy[k]) if legacy else ""
     print(f"{section}\tnew={win} ({top:.2f}, margin {margin:.2f})\t{robust}"
           f"\ttie set={' | '.join(f'{k} ({total(NEW, opts[k]):.2f})' for k in tie_set)}"
           f"\tflips +-0.05={f05 or 'none'}\tflips +-0.10={f10 or 'none'}"
           f"\tequal={alt[0]}\tROC={alt[1]}\tcritical={critical(opts)}"
-          f"\tlegacy={leg_win} ({total(LEGACY, rows[leg_win][1]):.2f})")
+          + (f"\tlegacy={leg_win} ({legacy[leg_win]:.2f})" if legacy else ""))
     return rc
 
 
