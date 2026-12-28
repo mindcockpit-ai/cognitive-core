@@ -340,7 +340,7 @@ The text of `project-board` is split afterwards: the commands in a short text, `
 
 The rule for Gate 1 was written when 3 reviews were known. P1 and P2a keep their value in every case.
 
-**Rules on the way:** one flow at a time. The old way stays until the new one was compared with it. Every flow with an AI step has a switch in `cognitive-core.conf`.
+**Rules on the way:** one flow at a time. Before a phase starts, each of its critical or high-risk gaps has a sub-issue with a plan. The old way stays until the new one was compared with it. Every flow with an AI step has a switch in `cognitive-core.conf`.
 
 ## 8. How We Measure
 
@@ -376,6 +376,7 @@ Where the criteria go:
 | #195: list of steps in the skill text | dropped, the flow script itself is the list |
 | #195: hooks that check afterwards | not needed where the guard refuses, whoever calls |
 | #152: audit without gaps | the map |
+| #152: a sub-issue with a plan for every critical or high-risk gap | the parent issue, per phase: before a phase starts, each of its critical or high-risk gaps has one |
 | #152: at least 3 scripts and 1 hook | P1 and P2 for the scripts; a hook only when a gap remains |
 | #152: research paper with peer-reviewed sources | proposed to drop, own measurements answer the question better |
 
