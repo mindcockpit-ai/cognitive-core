@@ -57,7 +57,7 @@ Half. The single actions are scripts. The rules around them are text.
 | Post the comment | AI starts | script | medium |
 | Tick the boxes | AI text ([#168](https://github.com/mindcockpit-ai/cognitive-core/issues/168)) | script | high |
 | An epic only when all parts are met | AI text | script | high |
-| Refuse to close with open boxes | script for `close`. `approve` does not look at the boxes | `approve` names them to the person who approves | high |
+| Refuse to close with open boxes | script for `close`. `approve` does not look at the boxes | `approve` shows them before the person confirms | high |
 | Approve | person | unchanged | high |
 
 ### Propose: `project-board propose`
@@ -78,7 +78,7 @@ Half. The single actions are scripts. The rules around them are text.
 | Step | Today | Possible | Risk |
 |---|---|---|---|
 | Is this move allowed? | AI follows a table | script | high |
-| Is the column full? | AI text | script | medium |
+| Is the column full? (only a warning) | AI text | script | low |
 | Move, reopen, sprint, assignee, branch | AI starts up to six scripts in the right order | one script | medium |
 | Create, add to the board, first column | AI starts up to three scripts | one script | medium |
 | Suggest labels (`triage`) | AI text | AI into script | low |
@@ -159,11 +159,11 @@ Together with `project-board`, `acceptance-verification`, `session-resume`, `cc-
 
 | Shared step | Needed by | Exists today |
 |---|---|---|
-| **issue**: read an issue, number its criteria | verify, propose, board, closure guard | parts in `_provider-lib.sh` and `github.sh` |
+| **issue**: read an issue, number its criteria | verify, propose, board, closure guard | parts in `_provider-lib.sh` and `github.sh`, to be written |
 | **run folder**: files with `step`, `status`, `reason` | all flows with an AI step | `Run` in `cc_base.py` |
-| **safe text**: withhold files, hide passwords | all flows with an AI step | `cc_base.py`, a second deny list in `delegate.sh` |
-| **ask the AI**: client, limit, form of the answer | review, verify, propose | `cc_judge.py`; its questions and form are made for the review |
-| **check evidence**: place and quote exist | review, verify | `cc_verify.py` |
+| **safe text**: withhold files, hide passwords, no mentions or HTML in comments | all flows with an AI step or a comment | `cc_base.py`, `cc_review.py`, a second deny list in `delegate.sh` |
+| **ask the AI**: client, limit, form of the answer | review, verify, propose | the call and its limit in `cc_judge.py` can be reused. Role, questions and form are made for the review |
+| **check evidence** | review, verify | `cc_verify.py`, only for the review. Verify needs a stricter one |
 | **publish**: post a comment, tick boxes | verify, propose, review | single provider calls |
 
 ## 8. Numbers
