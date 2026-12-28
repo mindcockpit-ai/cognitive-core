@@ -580,11 +580,11 @@ print(verifier)
 # =============================================================================
 
 pb_sprint_list() {
-    local owner_type="user"
-    # Detect org vs user
-    local org_check
-    org_check=$(gh api "orgs/$CC_GITHUB_OWNER" --jq '.login' 2>/dev/null || echo "")
-    [[ -n "$org_check" ]] && owner_type="organization"
+    # users/<login> answers for both kinds of account; a failed call stops here instead of
+    # being read as one of them (gh prints the 404 body to stdout)
+    local account owner_type="user"
+    account=$(_gh api "users/$CC_GITHUB_OWNER" --jq '.type') || exit $?
+    [[ "$account" == "Organization" ]] && owner_type="organization"
 
     _gh api graphql -f query="
         query {

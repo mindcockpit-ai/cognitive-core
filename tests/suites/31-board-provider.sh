@@ -51,6 +51,20 @@ case "$line" in
     "workflow list --repo acme/app --all --limit 500 --json name,path,state")
         fail "${STUB_FAIL_WF:-}"; cat "${STUB_FIX}/${STUB_WF:-wf.json}" ;;
     "label create "*" --repo acme/app --color "*" --description "*) fail "${STUB_FAIL_LABEL_CREATE:-}"; echo "$3" >> "${STUB_FIX}/labels.created" ;;
+    # Like gh: the 404 body goes to stdout, the message to stderr
+    "api orgs/acme --jq .login"|"api users/acme --jq .type")
+        if [ -n "${STUB_FAIL_OWNER:-}" ] || { [ "$2" = "orgs/acme" ] && [ "${STUB_OWNER:-User}" = "User" ]; }; then
+            echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1
+        fi
+        if [ "$2" = "orgs/acme" ]; then echo acme; else echo "${STUB_OWNER:-User}"; fi ;;
+    "api graphql -f query="*"projectV2(number: 9)"*"field(name: \"Sprint\")"*)
+        kind=user; [ "${STUB_OWNER:-User}" = "Organization" ] && kind=organization
+        case "$line" in
+            *" $kind(login: \"acme\")"*"--jq .data.$kind.projectV2.field.configuration.iterations") ;;
+            *) echo "gh: Could not resolve to an account with the login of 'acme'." >&2; exit 1 ;;
+        esac
+        echo '[{"id":"IT_4","title":"Sprint 4","startDate":"2026-12-21","duration":14}]' ;;
+    "api graphql -f query="*'itemId: "ITEM_7"'*'fieldId: "SPRINT_1"'*'iterationId: "IT_4"'*) echo "ITEM_7" ;;
     "issue develop 7 --repo acme/app --list") printf 'fix/7-old\thttps://github.com/acme/app/tree/fix/7-old\n' ;;
     "issue edit "[0-9]" --repo acme/app --body "*) fail "${STUB_FAIL_LABEL:-}" ;;
     *) echo "UNEXPECTED: $line" | tee -a "${STUB_ALL}" >> "${STUB_LOG}"; exit 99 ;;
@@ -339,6 +353,20 @@ assert_eq "${S}board list --sprint: filtered" "0|[(7, 'In Progress', 'Sprint 4')
     "${RC}|$(python3 -c 'import json,sys; print([(i["number"],i["status"],i["sprint"]) for i in json.loads(sys.argv[1])])' "$OUT" 2>&1)"
 run_pb -- board list --sprint
 assert_eq "${S}board list --sprint without title: exit 1, no gh call" "1|" "${RC}|${CALLS}"
+# Sprints: the owner is a user or an organization (#472)
+local kind
+for kind in User Organization; do
+    run_pb STUB_OWNER="$kind" -- sprint list
+    assert_eq "${S}sprint list, owner is $kind" "0|Sprint 4" \
+        "${RC}|$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[0]["title"])' "$OUT" 2>&1)"
+    conf 'CC_SPRINT_FIELD_ID="SPRINT_1"'
+    run_pb STUB_OWNER="$kind" -- sprint assign "Sprint 4" 7
+    assert_eq "${S}sprint assign, owner is $kind" "0|#7: assigned to Sprint 4" "${RC}|${OUT}"
+    conf
+done
+run_pb STUB_FAIL_OWNER=1 -- sprint list
+assert_eq "${S}sprint list, owner lookup fails: exit 2, no query" "2||api users/acme --jq .type" "${RC}|${OUT}|${CALLS}"
+assert_contains "${S}sprint list, owner lookup fails: gh message shown" "$ERR" "Not Found (HTTP 404)"
 run_pb -- board list
 assert_eq "${S}board list: all items" "[7, 9]" \
     "$(python3 -c 'import json,sys; print([i["number"] for i in json.loads(sys.argv[1])])' "$OUT" 2>&1)"
