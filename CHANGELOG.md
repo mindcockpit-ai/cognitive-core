@@ -135,6 +135,14 @@
   - When the board cannot be read, closing stops with exit 2. `issue close --force` still closes: it skips every check and is written to the security log
   - With the approval gate on, only `board approve` sets the `approved` label
   - The hook asks before `issue close --force`, `board move <N> done`, a new issue with the `approved` label, and a direct close with a cancellation comment
+- A branch can no longer switch off `CC_REQUIRE_HUMAN_APPROVAL` or `CC_REQUIRE_CLOSURE_VERIFICATION` ([#476](https://github.com/mindcockpit-ai/cognitive-core/issues/476)). What existing installations notice:
+  - Switching off counts after the merge into the default branch and a `git fetch`; switching on counts at once. A conf that neither git nor the default branch knows still decides alone
+  - When the default branch is unknown (for example `trunk` without `origin/HEAD`), both stay on: run `git remote set-head origin -a`
+  - Only `false` switches off. Other spellings (`no`, `False`) and environment variables did so before and no longer do: write `false` into the conf instead
+  - On the default branch the value has to be one plain line; a value built from a variable or inside a condition keeps the protection on
+  - With only the closure check off, the questions before an approval stay
+  - A conf that ends while it is loaded no longer ends the hook without an answer: it asks
+  - `provider gate` shows the settings that count
 
 ### Fixed
 

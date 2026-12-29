@@ -13,6 +13,10 @@
 _pb_load_config() {
     local dir="${PROJECT_DIR:-.}"
     local conf
+    # Only the conf sets these two, never the environment (#476). The folder is noted before the
+    # conf runs, which may use the same variable names
+    unset CC_REQUIRE_HUMAN_APPROVAL CC_REQUIRE_CLOSURE_VERIFICATION
+    _PB_GATE_DIR=$(CDPATH='' cd -- "$dir" 2>/dev/null && pwd) || _PB_GATE_DIR="$dir"
     for conf in "$dir/cognitive-core.conf" "$dir/.claude/cognitive-core.conf" "$HOME/.cognitive-core/defaults.conf"; do
         if [[ -f "$conf" ]]; then
             # shellcheck source=/dev/null
@@ -23,6 +27,120 @@ _pb_load_config() {
         fi
     done
     _pb_die "cognitive-core.conf not found in $dir or ~/.cognitive-core/"
+}
+
+# >>> effective gates (identical in validate-bash.sh and _provider-lib.sh)
+# A branch must not switch the approval gate or the closure check off: when the conf of the folder
+# does, the conf on the default branch of origin has to say so too (#476). Read as text, never run.
+# This stops a changed setting, not a hostile branch: that one could change this script as well.
+
+# git for the project folder, whatever repository the environment names; never fetches
+_cc_gates_git() {
+    env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY \
+        -u GIT_NAMESPACE GIT_NO_LAZY_FETCH=1 git -C "$_GATE_DIR" "$@" 2>/dev/null
+}
+
+# Prints the conf of the default branch. Returns 1 when the folder decides alone, 2 when the
+# protection has to stay on; then it prints the reason.
+_cc_gates_default_conf() {
+    local dir ref="" name entry list
+    command -v git >/dev/null 2>&1 || return 1
+    if ! _cc_gates_git rev-parse --git-dir >/dev/null; then
+        # No repository at all, or one that git cannot or will not read
+        dir=$(CDPATH='' cd -- "$_GATE_DIR" 2>/dev/null && pwd -P) || return 1
+        while [ -n "$dir" ]; do
+            [ -e "$dir/.git" ] && { echo "git cannot read this repository"; return 2; }
+            dir="${dir%/*}"
+        done
+        return 1
+    fi
+    list=$(_cc_gates_git for-each-ref --format='%(refname)' refs/remotes/origin) \
+        || { echo "git cannot read the branches of origin"; return 2; }
+    [ -n "$list" ] || return 1
+    for name in HEAD main master; do
+        ref=$(_cc_gates_git rev-parse -q --verify "refs/remotes/origin/${name}^{commit}") && break
+        ref=""
+    done
+    [ -n "$ref" ] || { echo "the default branch of origin is unknown, run: git remote set-head origin -a"; return 2; }
+
+    # Paths are relative to the project folder, so a project in a subfolder works
+    list=$(_cc_gates_git ls-tree "$ref" -- cognitive-core.conf .claude/cognitive-core.conf) \
+        || { echo "git cannot read the default branch"; return 2; }
+    if [ -z "$list" ]; then
+        # Not there yet: a conf that only this branch adds does not count before the merge
+        entry=$(_cc_gates_git ls-files -- cognitive-core.conf .claude/cognitive-core.conf) \
+            || { echo "git cannot read this repository"; return 2; }
+        if [ -z "$entry" ] && _cc_gates_git rev-parse -q --verify 'HEAD^{commit}' >/dev/null; then
+            entry=$(_cc_gates_git ls-tree HEAD -- cognitive-core.conf .claude/cognitive-core.conf) \
+                || { echo "git cannot read this repository"; return 2; }
+        fi
+        [ -z "$entry" ] || return 0
+        # The conf may lie behind a tracked link or submodule, where git does not show it
+        for name in "$ref" HEAD; do
+            case "$(_cc_gates_git ls-tree "$name" -- .claude || true)" in
+                120000*|160000*) echo "the folder .claude is a link or a submodule"; return 2 ;;
+            esac
+        done
+        return 1
+    fi
+    # Same order as the loader: the project folder before .claude/
+    entry=$(printf '%s\n' "$list" | grep -v '\.claude/' || true)
+    [ -n "$entry" ] || entry="$list"
+    case "$entry" in 100*) ;; *) echo "the conf on the default branch is no plain file"; return 2 ;; esac
+    entry="${entry%%$'\t'*}"
+    _cc_gates_git cat-file blob "${entry##* }" || { echo "git cannot read the conf on the default branch"; return 2; }
+}
+
+# Usage: _cc_gates_value KEY <<< TEXT -> false, unset or other. One plain assignment of false is off.
+_cc_gates_value() {
+    awk -v key="$1" '
+        { sub(/\r$/, "") }
+        /^[ \t]*#/ { next }
+        {
+            rest = $0
+            while (match(rest, key "[+:]?=")) { hits++; rest = substr(rest, RSTART + RLENGTH) }
+            if ($0 ~ "^(export[ \t]+)?" key "=(false|\"false\"|\047false\047)([ \t]+#.*|[ \t]*)$") off = 1
+            if ($0 ~ "^(export[ \t]+)?" key "=(\"\"|\047\047)?([ \t]+#.*|[ \t]*)$") empty = 1
+        }
+        END { print (hits == 0 || (hits == 1 && empty)) ? "unset" : (hits == 1 && off) ? "false" : "other" }'
+}
+
+# Usage: _cc_gates PROJECT_DIR, after the conf of the folder was loaded
+# Sets _GATE_APPROVAL and _GATE_CLOSURE (on|off), and _GATE_NOTE when something stays on that the
+# folder switches off. An unset closure check follows the approval gate, per conf.
+_cc_gates() {
+    local text approval closure rc=0
+    _GATE_DIR="$1" _GATE_APPROVAL=on _GATE_NOTE=""
+    [ "${CC_REQUIRE_HUMAN_APPROVAL:-}" != "false" ] || _GATE_APPROVAL=off
+    case "${CC_REQUIRE_CLOSURE_VERIFICATION:-}" in
+        "") _GATE_CLOSURE=$_GATE_APPROVAL ;;
+        false) _GATE_CLOSURE=off ;;
+        *) _GATE_CLOSURE=on ;;
+    esac
+    # Nothing is stricter than both on
+    [ "$_GATE_APPROVAL$_GATE_CLOSURE" != "onon" ] || return 0
+
+    text=$(_cc_gates_default_conf) || rc=$?
+    [ "$rc" -ne 1 ] || return 0
+    if [ "$rc" -ne 0 ]; then
+        _GATE_APPROVAL=on _GATE_CLOSURE=on
+        _GATE_NOTE="The conf switches the protection off, but it stays on: ${text:-git failed}."
+        return 0
+    fi
+    approval=$(_cc_gates_value CC_REQUIRE_HUMAN_APPROVAL <<< "$text") || approval=other
+    closure=$(_cc_gates_value CC_REQUIRE_CLOSURE_VERIFICATION <<< "$text") || closure=other
+    [ "$closure" != "unset" ] || closure=$approval
+    if [ "$_GATE_APPROVAL" = "off" ] && [ "$approval" != "false" ]; then _GATE_APPROVAL=on rc=1; fi
+    if [ "$_GATE_CLOSURE" = "off" ] && [ "$closure" != "false" ]; then _GATE_CLOSURE=on rc=1; fi
+    [ "$rc" -eq 0 ] || _GATE_NOTE="The conf switches the protection off, but the default branch does not. It counts after the merge and a git fetch."
+}
+# <<< effective gates
+
+# Usage: _pb_approval_on -> 0 when the approval gate is on
+_pb_approval_on() {
+    _cc_gates "${_PB_GATE_DIR:-${PROJECT_DIR:-.}}"
+    [[ -z "$_GATE_NOTE" ]] || _pb_warn "$_GATE_NOTE"
+    [[ "$_GATE_APPROVAL" == "on" ]]
 }
 
 # ---- Output Helpers ----
@@ -296,10 +414,12 @@ sys.exit(1) if not isinstance(status, str) or not status else print(status)
     # Guard 2: Approval gate - only enforced for "testing" (To Be Tested) status.
     # Issues in other statuses (todo, progress, backlog) can be closed without approval.
     # This is intentional: only code-complete items need human verification.
-    if [[ "${CC_REQUIRE_HUMAN_APPROVAL:-true}" == "true" && -n "$current_status" ]]; then
+    if [[ -n "$current_status" ]] \
+        && { [[ "$canonical_status" == "testing" ]] || ! _pb_valid_status_key "$canonical_status"; } \
+        && _pb_approval_on; then
         if [[ "$canonical_status" == "testing" ]]; then
             _pb_die "Cannot close #$number - status is '$current_status' and CC_REQUIRE_HUMAN_APPROVAL=true. Use /project-board approve $number instead"
-        elif ! _pb_valid_status_key "$canonical_status"; then
+        else
             _pb_warn "Column '$current_status' is not in the status map; if it is the test column, map it, otherwise the approval check does not apply"
         fi
     fi
@@ -360,10 +480,9 @@ print("yes" if any(n.lower() == "approved" for n in names) else "no", boxes.coun
 # Refused here, so that it holds for every provider and every AI client.
 # Usage: _pb_refuse_approved_label "label,label,..."
 _pb_refuse_approved_label() {
-    [[ "${CC_REQUIRE_HUMAN_APPROVAL:-true}" == "true" ]] || return 0
     local label
     while IFS= read -r label; do
-        if [[ "$label" == "approved" ]]; then
+        if [[ "$label" == "approved" ]] && _pb_approval_on; then
             _pb_die "The label 'approved' is set by board approve only (CC_REQUIRE_HUMAN_APPROVAL=true)"
         fi
     done <<< "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr ',' '\n' | tr -d "\"'\\\\" \
@@ -374,8 +493,8 @@ _pb_refuse_approved_label() {
 # so with the gate on that is the one way to name this column.
 # Usage: _pb_check_move NUMBER STATUS
 _pb_check_move() {
-    [[ "${CC_REQUIRE_HUMAN_APPROVAL:-true}" == "true" && -n "${2:-}" && "$2" != "done" ]] || return 0
-    [[ "$(_pb_canonical_status "$2")" == "done" ]] || return 0
+    [[ -n "${2:-}" && "$2" != "done" && "$(_pb_canonical_status "$2")" == "done" ]] || return 0
+    _pb_approval_on || return 0
     _pb_die "Use the status key 'done' instead of '$2', or board approve ${1:-}"
 }
 
@@ -565,7 +684,9 @@ _pb_route() {
             case "$cmd" in
                 info)    pb_provider_info "$@" ;;
                 check)   pb_provider_check "$@" ;;
-                *)       _pb_die "Unknown provider command: $cmd. Use: info|check" ;;
+                gate)    _cc_gates "${_PB_GATE_DIR:-${PROJECT_DIR:-.}}"
+                         _pb_json_kv approval "$_GATE_APPROVAL" closure "$_GATE_CLOSURE" note "$_GATE_NOTE" ;;
+                *)       _pb_die "Unknown provider command: $cmd. Use: info|check|gate" ;;
             esac
             ;;
         help|--help|-h)
@@ -579,7 +700,7 @@ Groups:
   board     summary|list|status|move|add|approve|blocked|unblock
   sprint    list|assign
   branch    create|list
-  provider  info|check
+  provider  info|check|gate
 
 Exit codes: 0 ok, 1 usage error, not found or check findings, 2 backend failure (report it,
 do not work around it), 3 not supported (provider check)

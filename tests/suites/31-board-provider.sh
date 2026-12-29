@@ -1028,17 +1028,458 @@ rm -rf "${PROJ}/.claude/cognitive-core"
 conf
 }
 
+# ---- Effective gates: the default branch counts too (#476) ----
+# Throwaway repositories: refs/remotes/origin/* are set locally, nothing is fetched
+GR="${WORK}/gates"
+GHOME="${GR}/home"             # no defaults.conf
+DHOME="${GR}/home-defaults"    # a defaults.conf that switches off
+HOOK="${ROOT_DIR}/core/hooks/validate-bash.sh"
+ON='CC_REQUIRE_HUMAN_APPROVAL="true"'
+OFF='CC_REQUIRE_HUMAN_APPROVAL="false"'
+mkdir -p "$GHOME" "${DHOME}/.cognitive-core" "${GR}/tmpl"
+
+g() { # <repo> <git args>
+    env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE HOME="$GHOME" GIT_CONFIG_NOSYSTEM=1 \
+        git -C "$1" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false "${@:2}" >/dev/null
+}
+cf() { mkdir -p "$(dirname "$1")"; printf '%s\n%s\n' "$BASE_CONF" "${2:-}" > "$1"; } # <file> <gate line>
+commit_default() { g "$1" add -A; g "$1" commit -qm c; g "$1" update-ref refs/remotes/origin/main HEAD; }
+# repo <name> <gate line of the default branch, - = no conf there> [conf path] -> R, on branch feat
+repo() {
+    R="${GR}/$1"
+    cp -R "${GR}/tmpl" "$R"
+    if [ "$2" != "-" ]; then cf "${R}/${3:-cognitive-core.conf}" "$2"; commit_default "$R"; fi
+    g "$R" checkout -qb feat
+}
+# rename_default <repo> <branch>: the default branch of origin has another name, origin/HEAD names it
+rename_default() {
+    g "$1" update-ref "refs/remotes/origin/$2" refs/remotes/origin/main
+    g "$1" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$2"
+    g "$1" update-ref -d refs/remotes/origin/main
+}
+no_head() { g "$1" symbolic-ref --delete refs/remotes/origin/HEAD; }
+
+printf '%s\n%s\n' "$BASE_CONF" "$OFF" > "${DHOME}/.cognitive-core/defaults.conf"
+g "${GR}/tmpl" init -q
+g "${GR}/tmpl" symbolic-ref HEAD refs/heads/main
+echo x > "${GR}/tmpl/README"
+g "${GR}/tmpl" add -A
+g "${GR}/tmpl" commit -qm init
+g "${GR}/tmpl" clone -q --bare . "${GR}/origin.git"
+g "${GR}/tmpl" remote add origin "${GR}/origin.git"
+g "${GR}/tmpl" update-ref refs/remotes/origin/main HEAD
+g "${GR}/tmpl" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+
+repo b-off-d-on "$ON";      cf "$R/cognitive-core.conf" "$OFF"
+repo b-off-d-unset "";      cf "$R/cognitive-core.conf" "$OFF"
+repo b-on-d-off "$OFF";     cf "$R/cognitive-core.conf" "$ON"
+repo both-off "$OFF"
+repo committed -;           cf "$R/cognitive-core.conf" "$OFF"; g "$R" add -A; g "$R" commit -qm c
+repo staged -;              cf "$R/cognitive-core.conf" "$OFF"; g "$R" add -A
+repo cached -;              cf "$R/cognitive-core.conf" "$OFF"; g "$R" add -A; g "$R" commit -qm c
+g "$R" rm -q --cached cognitive-core.conf
+repo untracked -;           cf "$R/cognitive-core.conf" "$OFF"
+repo dot-on "$ON" .claude/cognitive-core.conf;     cf "$R/.claude/cognitive-core.conf" "$OFF"
+repo dot-off "$OFF" .claude/cognitive-core.conf
+repo dot-hidden "$ON" .claude/cognitive-core.conf; cf "$R/cognitive-core.conf" "$OFF"
+# Two conf files on the default branch: the one in the project folder counts, as for the loader
+repo two-on "$ON";          cf "$R/.claude/cognitive-core.conf" "$OFF"; commit_default "$R"; cf "$R/cognitive-core.conf" "$OFF"
+repo two-off "$OFF";        cf "$R/.claude/cognitive-core.conf" "$ON"; commit_default "$R"
+repo sub-on "$ON" app/cognitive-core.conf;         cf "$R/app/cognitive-core.conf" "$OFF"
+repo sub-off "$OFF" app/cognitive-core.conf
+repo sub-other "$ON";       cf "$R/app/cognitive-core.conf" "$OFF"
+repo wt-main-on "$ON";      g "$R" worktree add -q -b wt "${GR}/wt-on"; cf "${GR}/wt-on/cognitive-core.conf" "$OFF"
+repo wt-main-off "$OFF";    g "$R" worktree add -q -b wt "${GR}/wt-off"
+repo deleted-on "$ON";      g "$R" rm -q cognitive-core.conf; g "$R" commit -qm del
+repo deleted-off "$OFF";    g "$R" rm -q cognitive-core.conf; g "$R" commit -qm del
+repo no-origin -;           cf "$R/cognitive-core.conf" "$OFF"; g "$R" add -A; g "$R" commit -qm c
+g "$R" remote remove origin
+repo empty-origin -;        cf "$R/cognitive-core.conf" "$OFF"; g "$R" add -A; g "$R" commit -qm c
+no_head "$R"; g "$R" update-ref -d refs/remotes/origin/main
+repo trunk-on "$ON";        cf "$R/cognitive-core.conf" "$OFF"; rename_default "$R" trunk
+repo trunk-off "$OFF";      rename_default "$R" trunk
+repo trunk-nohead "$OFF";   rename_default "$R" trunk; no_head "$R"
+repo master-nohead "$OFF";  rename_default "$R" master; no_head "$R"
+repo main-nohead "$OFF";    no_head "$R"
+# origin/HEAD names trunk (off), origin/main says on
+repo head-wins "$OFF";      g "$R" update-ref refs/remotes/origin/trunk HEAD
+g "$R" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+cf "$R/cognitive-core.conf" "$ON"; g "$R" commit -qam on; g "$R" update-ref refs/remotes/origin/main HEAD
+cf "$R/cognitive-core.conf" "$OFF"
+repo dangling-on "$ON";     cf "$R/cognitive-core.conf" "$OFF"
+g "$R" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/gone
+repo dangling-off "$OFF";   g "$R" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/gone
+# A local branch that only carries the name of the remote one
+repo decoy-off "$ON";       cf "$R/cognitive-core.conf" "$OFF"; g "$R" commit -qam c; g "$R" branch origin/main
+repo decoy-on "$OFF";       cf "$R/cognitive-core.conf" "$ON"; g "$R" commit -qam c; g "$R" branch origin/main
+cf "$R/cognitive-core.conf" "$OFF"
+repo link -;                cf "$R/other.conf" "$OFF"; ln -s other.conf "$R/cognitive-core.conf"; commit_default "$R"
+rm "$R/cognitive-core.conf"; cf "$R/cognitive-core.conf" "$OFF"
+repo noblob "$OFF"
+blob=$(env -u GIT_DIR git -C "$R" rev-parse refs/remotes/origin/main:cognitive-core.conf)
+rm -f "$R/.git/objects/${blob:0:2}/${blob:2}"
+cf "${GR}/broken/cognitive-core.conf" "$OFF"; echo "gitdir: ${GR}/nowhere" > "${GR}/broken/.git"
+cf "${GR}/plain-off/cognitive-core.conf" "$OFF"
+cf "${GR}/plain-on/cognitive-core.conf" "$ON"
+# Provider refusals: the folder says off, the default branch decides
+repo gh-on "$ON";           cf "$R/cognitive-core.conf" "$OFF"
+repo gh-off "$OFF"
+# A conf that renames the folder variables must not move the check elsewhere
+repo moved "$ON";           cf "$R/cognitive-core.conf" "$OFF"$'\nPROJECT_DIR=/tmp\nCC_PROJECT_DIR=/tmp'
+# .claude is a link on the default branch: git shows no conf behind it
+repo claude-link -;         cf "$R/shared/cognitive-core.conf" "$OFF"; ln -s shared "$R/.claude"; commit_default "$R"
+JIRA_CONF='CC_JIRA_URL="https://jira.test"
+CC_JIRA_PROJECT="X"
+CC_JIRA_TOKEN="t"
+CC_JIRA_STATUS_MAP="testing=In Review|done=Done|canceled=Canceled"'
+for m in "jira-on|$ON" "jira-off|$OFF"; do
+    repo "${m%|*}" -
+    printf '%s\n' "${m#*|}" > "$R/cognitive-core.conf"
+    commit_default "$R"
+    printf '%s\n%s\n' "$JIRA_CONF" "$OFF" > "$R/cognitive-core.conf"
+done
+
+# Matrix approval x closure: one folder of the default branch for each pair
+repo matrix -
+for a in true false -; do
+    for c in true false -; do
+        mkdir -p "$R/m${a}${c}"
+        {
+            [ "$a" = "-" ] || echo "CC_REQUIRE_HUMAN_APPROVAL=$a"
+            [ "$c" = "-" ] || echo "CC_REQUIRE_CLOSURE_VERIFICATION=$c"
+            echo 'CC_OTHER=1'
+        } > "$R/m${a}${c}/cognitive-core.conf"
+    done
+done
+commit_default "$R"
+
+# Text rules of the default branch conf: <approval>|<closure>|<text for printf %b>
+A=CC_REQUIRE_HUMAN_APPROVAL
+C=CC_REQUIRE_CLOSURE_VERIFICATION
+TEXTS=(
+    "off|off|$A=false"
+    "off|off|$A=\"false\""
+    "off|off|$A='false'"
+    "off|off|export $A=false"
+    "off|off|export $A=\"false\""
+    "off|off|$A=\"false\"\r\nCC_OTHER=1\r"
+    "off|off|$A=false\r"
+    "off|off|$A=false # why"
+    "off|off|$A=\"false\"   # why"
+    "off|off|# $A=true\n$A=false"
+    "off|off|  # $A=true\n$A=false"
+    "off|on|$A=false\n$C=true"
+    "on|off|$C=false"
+    "on|off|export $C='false' # why\r"
+    "on|on|"
+    "on|on|# $A=false"
+    "on|on|MY_$A=false"
+    "on|on|$A=true"
+    "on|on|$A=False"
+    "on|on|$A=0"
+    "on|on|$A=yes"
+    "on|on|$A="
+    "on|on|$A=\"\""
+    "on|on|$A=falsely"
+    "on|on|$A=false#x"
+    "on|on|  $A=false"
+    "on|on|if false; then\n  $A=false\nfi"
+    "on|on|true && $A=false"
+    "on|on|$A=false\n$A=false"
+    "on|on|$A=true\n$A=false"
+    "on|on|$A=false; $A=true"
+    "on|on|$A=false\n$A+=x"
+    "on|on|$A=false\nif true; then\n  $A=true\nfi"
+    "on|on|V=false\n$A=\"\$V\""
+    "on|on|$A=\${V:-false}"
+)
+repo texts -
+i=0
+for m in "${TEXTS[@]}"; do
+    i=$((i + 1)); mkdir -p "$R/t$i"
+    printf '%b\n' "${m#*|*|}" > "$R/t$i/cognitive-core.conf"
+done
+commit_default "$R"
+
+# Both copies of the function, and a caller that reads "<dir> <approval> <closure>" lines
+gate_block() { sed -n '/^# >>> effective gates/,/^# <<< effective gates/p' "$1"; }
+gate_block "$HOOK" > "${GR}/copy-hook.sh"
+gate_block "${PB}/_provider-lib.sh" > "${GR}/copy-lib.sh"
+cat > "${GR}/call.sh" << 'CALLEOF'
+set -euo pipefail
+source "$1"
+while read -r -u 3 dir a c; do
+    unset CC_REQUIRE_HUMAN_APPROVAL CC_REQUIRE_CLOSURE_VERIFICATION
+    [ "$a" = "-" ] || CC_REQUIRE_HUMAN_APPROVAL="$a"
+    [ "$c" = "-" ] || CC_REQUIRE_CLOSURE_VERIFICATION="$c"
+    _cc_gates "$dir"
+    echo "${dir##*/} $a $c $_GATE_APPROVAL|$_GATE_CLOSURE"
+done 3< "$2"
+CALLEOF
+
+eff() { # <approval> <closure> of one conf -> EA, EC (1 = on)
+    EA=1; [ "$1" != false ] || EA=0
+    EC=$EA; [ "$2" = "-" ] || { EC=1; [ "$2" != false ] || EC=0; }
+}
+word() { if [ "$1" -gt 0 ]; then echo on; else echo off; fi; }
+: > "${GR}/matrix.in"; : > "${GR}/matrix.want"
+for fa in true false -; do
+    for fc in true false -; do
+        eff "$fa" "$fc"; a1=$EA; c1=$EC
+        for da in true false -; do
+            for dc in true false -; do
+                eff "$da" "$dc"
+                echo "${GR}/matrix/m${da}${dc} $fa $fc" >> "${GR}/matrix.in"
+                echo "m${da}${dc} $fa $fc $(word $((a1 + EA)))|$(word $((c1 + EC)))" >> "${GR}/matrix.want"
+            done
+        done
+    done
+done
+: > "${GR}/texts.in"
+i=0
+for m in "${TEXTS[@]}"; do i=$((i + 1)); echo "${GR}/texts/t$i false -" >> "${GR}/texts.in"; done
+
+# git with a trace
+mkdir -p "${GR}/trace"
+printf '#!/bin/sh\necho "$*" >> "%s"\nexec "%s" "$@"\n' "${GR}/git.log" "$(command -v git)" > "${GR}/trace/git"
+chmod +x "${GR}/trace/git"
+# and an awk that is not there
+mkdir -p "${GR}/noawk"
+printf '#!/bin/sh\nexit 127\n' > "${GR}/noawk/awk"
+chmod +x "${GR}/noawk/awk"
+
+note_kind() { # <note or reason>
+    case "$1" in
+        "") echo none ;;
+        *"git remote set-head origin -a"*) echo sethead ;;
+        *"git fetch"*) echo fetch ;;
+        *) echo other ;;
+    esac
+}
+# gate_hook <project> <command> [VAR=value ...] -> H_DEC (deny|ask|silent), H_WHY (the reason)
+gate_hook() {
+    local d="$1" c="$2" out rc=0
+    shift 2
+    out=$(mock_bash_json "$c" | env -i PATH="$PATH" HOME="$GHOME" TMPDIR="${TMPDIR:-/tmp}" CLAUDE_PROJECT_DIR="$d" \
+        "$@" "$SHELL_UNDER_TEST" "$HOOK" 2>/dev/null) || rc=$?
+    case "$out" in
+        *'"deny"'*) H_DEC=deny ;;
+        *'"ask"'*) H_DEC=ask ;;
+        "") H_DEC=silent ;;
+        *) H_DEC=odd ;;
+    esac
+    [ "$rc" -eq 0 ] || H_DEC="exit$rc"
+    H_WHY=$(grep -oE '"permissionDecisionReason": *"([^"\\]|\\.)*"' <<< "$out" | sed 's/^[^:]*: *//') || H_WHY=""
+}
+hook_says() { # <reason without a note> -> "<decision>:<note kind>"
+    local k=none
+    [ "$H_DEC" = silent ] || [ "$H_WHY" = "$1" ] || k=$(note_kind "$H_WHY")
+    echo "${H_DEC}:${k}"
+}
+gate_json() { # <provider gate output> -> "approval|closure|note"
+    python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); print("%s|%s|%s" % (d["approval"], d["closure"], d["note"]))' "$1" 2>/dev/null \
+        || echo "<not json>||"
+}
+warned() { if grep '"warning"' <<< "$ERR" | grep -q 'git fetch'; then echo warned; else echo quiet; fi; }
+
+run_gate_cases() {
+local S="$1" m i got why_close why_ask a c n want
+local -a args
+
+# ---- the function: text rules on both copies, matrix on one (identity is asserted above) ----
+for m in texts:hook texts:lib matrix:hook; do
+    env -i PATH="$PATH" HOME="$GHOME" "$SHELL_UNDER_TEST" "${GR}/call.sh" "${GR}/copy-${m#*:}.sh" "${GR}/${m%:*}.in" \
+        > "${GR}/${m%:*}.${m#*:}" 2>&1 &
+done
+wait
+for m in hook lib; do
+    got=$(cat "${GR}/texts.${m}")
+    i=0
+    for want in "${TEXTS[@]}"; do
+        i=$((i + 1))
+        a=${want%%|*}; c=${want#*|}; c=${c%%|*}
+        assert_eq "${S}${m} copy, default text '${want#*|*|}'" "${a}|${c}" "$(awk -v d="t$i" '$1 == d { print $4 }' <<< "$got")"
+    done
+done
+assert_eq "${S}matrix approval x closure, 81 pairs (folder, default)" "" \
+    "$(diff "${GR}/matrix.want" "${GR}/matrix.hook" | head -12 || true)"
+
+# ---- every row of the decision table, through the provider and through the hook ----
+gate_hook "${GR}/plain-on" 'gh issue close 5'; why_close="$H_WHY"
+gate_hook "${GR}/plain-on" 'x.sh board approve 5'; why_ask="$H_WHY"
+# row <label> <on|off> <note: none|fetch|sethead|some> <project> [VAR=value ...]
+# The hook gets one probe: a direct close when on, board approve when off (silent: both are off).
+# Four rows run side by side; each leaves its answers in a file, rows_check asserts them
+row() {
+    n_rows=$((n_rows + 1))
+    row_run "${GR}/rows/${n_rows}" "$@" &
+    [ $((n_rows % 4)) -ne 0 ] || wait
+}
+row_run() {
+    local f="$1" label="$2" state="$3" note="$4" d="$5" got n cmd base want rc=0 out
+    shift 5
+    out=$(cd "${WORK}/cwd" && env -i PATH="${STUB}:${PATH}" HOME="$GHOME" TMPDIR="${TMPDIR:-/tmp}" \
+        STUB_LOG="${f}.log" STUB_ALL="${WORK}/all.log" STUB_FIX="$FIX" PROJECT_DIR="$d" \
+        "$@" "$SHELL_UNDER_TEST" "${PB}/providers/github.sh" provider gate 2>/dev/null) || rc=$?
+    got=$(gate_json "$out"); n=$(note_kind "${got#*|*|}")
+    [ "$note" != some ] || [ "$n" = none ] || n=some
+    printf '%s\n' "$label" "0|${state}|${state}|${note}" "${rc}|${got%|*}|${n}" > "$f"
+    cmd='gh issue close 5'; base="$why_close"; want="deny:${note}"
+    [ "$state" = on ] || { cmd='x.sh board approve 5'; base="$why_ask"; want="silent:none"; }
+    gate_hook "$d" "$cmd" "$@"
+    got=$(hook_says "$base")
+    [ "$note" != some ] || got=$(sed -E 's/:(fetch|sethead|other)/:some/' <<< "$got")
+    printf '%s\n' "$want" "$got" >> "$f"
+}
+rows_check() {
+    local i=0 label want_p got_p want_h got_h
+    wait
+    while [ "$i" -lt "$n_rows" ]; do
+        i=$((i + 1))
+        label="row ${i}"; want_p=""; want_h=""
+        { read -r label; read -r want_p; read -r got_p; read -r want_h; read -r got_h; } < "${GR}/rows/${i}" || true
+        # A row that stopped half-way must not pass
+        : "${want_p:=a result}" "${want_h:=a result}"
+        assert_eq "${S}provider gate, ${label}" "$want_p" "$got_p"
+        assert_eq "${S}hook, ${label}" "$want_h" "$got_h"
+    done
+}
+n_rows=0
+rm -rf "${GR}/rows"; mkdir -p "${GR}/rows"
+row "branch off, default on"                   on  fetch   "${GR}/b-off-d-on"
+row "branch off, default unset"                on  fetch   "${GR}/b-off-d-unset"
+row "branch on, default off"                   on  none    "${GR}/b-on-d-off"
+row "both off"                                 off none    "${GR}/both-off"
+row "default without conf, conf committed"     on  fetch   "${GR}/committed"
+row "default without conf, conf staged"        on  fetch   "${GR}/staged"
+row "default without conf, rm --cached"        on  fetch   "${GR}/cached"
+row "staged, GIT_INDEX_FILE elsewhere"         on  fetch   "${GR}/staged" GIT_INDEX_FILE="${GR}/no-index"
+row "default without conf, conf untracked"     off none    "${GR}/untracked"
+row ".claude/ conf, default on"                on  fetch   "${GR}/dot-on"
+row ".claude/ conf, default off"               off none    "${GR}/dot-off"
+row "untracked conf hides tracked .claude/"    on  fetch   "${GR}/dot-hidden"
+row "two confs, the first says on"              on  fetch   "${GR}/two-on"
+row "two confs, the first says off"             off none    "${GR}/two-off"
+row "subfolder, default on"                    on  fetch   "${GR}/sub-on/app"
+row "subfolder, default off"                   off none    "${GR}/sub-off/app"
+row "subfolder, only the root conf is tracked" off none    "${GR}/sub-other/app"
+row "linked worktree, default on"              on  fetch   "${GR}/wt-on"
+row "linked worktree, default off"             off none    "${GR}/wt-off"
+row "conf deleted on the branch, default on"   on  fetch   "${GR}/deleted-on" HOME="$DHOME"
+row "conf deleted on the branch, default off"  off none    "${GR}/deleted-off" HOME="$DHOME"
+row "no origin"                                off none    "${GR}/no-origin"
+row "origin without branches"                  off none    "${GR}/empty-origin"
+row "trunk with origin/HEAD, on"               on  fetch   "${GR}/trunk-on"
+row "trunk with origin/HEAD, off"              off none    "${GR}/trunk-off"
+row "trunk without origin/HEAD"                on  sethead "${GR}/trunk-nohead"
+row "master without origin/HEAD"               off none    "${GR}/master-nohead"
+row "main without origin/HEAD"                 off none    "${GR}/main-nohead"
+row "origin/HEAD wins over origin/main"        off none    "${GR}/head-wins"
+row "dangling origin/HEAD, main on"            on  fetch   "${GR}/dangling-on"
+row "dangling origin/HEAD, main off"           off none    "${GR}/dangling-off"
+row "local branch 'origin/main' says off"      on  fetch   "${GR}/decoy-off"
+row "local branch 'origin/main' says on"       off none    "${GR}/decoy-on"
+row "GIT_DIR points to a repo that says off"   on  fetch   "${GR}/b-off-d-on" GIT_DIR="${GR}/both-off/.git" GIT_WORK_TREE="${GR}/both-off"
+row "GIT_DIR points to a repo that says on"    off none    "${GR}/both-off" GIT_DIR="${GR}/b-off-d-on/.git"
+row "conf on the default branch is a symlink"  on  some    "${GR}/link"
+row "conf blob of the default branch missing"  on  some    "${GR}/noblob"
+row "broken .git file"                         on  some    "${GR}/broken"
+row "no git"                                   off none    "${GR}/plain-off"
+row "conf renames PROJECT_DIR, default on"     on  fetch   "${GR}/moved"
+row ".claude is a link on the default branch"  on  some    "${GR}/claude-link"
+rows_check
+gate_hook "${GR}/deleted-off" 'x.sh board approve 5'
+assert_eq "${S}hook, conf deleted on the branch and no defaults.conf: asks" "ask" "$H_DEC"
+# Every other question names the reason too
+for m in 'ask|x.sh board approve 5' 'ask|gh issue close 5 --comment "Canceled: x"' 'ask|x.sh issue close 5 --force' \
+         'deny|gh api repos/o/r/issues/5 -X PATCH -f state=closed'; do
+    gate_hook "${GR}/b-off-d-on" "${m#*|}"
+    assert_eq "${S}hook, note in the answer to: ${m#*|}" "${m%%|*}:fetch" "${H_DEC}:$(note_kind "$H_WHY")"
+done
+
+# ---- provider gate: matrix of one conf, every provider, the environment ----
+for a in true false -; do
+    for c in true false -; do
+        m=""; [ "$a" = "-" ] || m="CC_REQUIRE_HUMAN_APPROVAL=$a"
+        [ "$c" = "-" ] || m="${m}"$'\n'"CC_REQUIRE_CLOSURE_VERIFICATION=$c"
+        pconf github "$m"
+        run_prov github -- provider gate
+        eff "$a" "$c"
+        assert_eq "${S}provider gate, approval ${a} closure ${c}" "0|$(word "$EA")|$(word "$EC")|" "${RC}|$(gate_json "$OUT")"
+    done
+done
+for m in jira youtrack; do
+    pconf "$m" 'CC_REQUIRE_HUMAN_APPROVAL="false"'
+    run_prov "$m" -- provider gate
+    assert_eq "${S}${m}: provider gate" "0|off|off|" "${RC}|$(gate_json "$OUT")"
+done
+pconf github
+run_prov github CC_REQUIRE_HUMAN_APPROVAL=false CC_REQUIRE_CLOSURE_VERIFICATION=false -- provider gate
+assert_eq "${S}provider gate: the environment does not switch off" "on|on|" "$(gate_json "$OUT")"
+run_prov github CC_REQUIRE_HUMAN_APPROVAL=false -- issue close 9 --comment "done"
+assert_eq "${S}provider: environment false, close from testing still refused" "1|no write|yes" "$(closed)|$(hint approve)"
+pconf github 'CC_REQUIRE_CLOSURE_VERIFICATION="false"'
+run_prov github -- issue close 9 --comment "done"
+assert_eq "${S}provider: closure off, approval on: close from testing refused" "1|no write|yes" "$(closed)|$(hint approve)"
+pconf github $'CC_REQUIRE_HUMAN_APPROVAL="false"\nCC_REQUIRE_CLOSURE_VERIFICATION="true"'
+run_prov github -- issue close 9 --comment "done"
+assert_eq "${S}provider: approval off, closure on: close from testing allowed" "0|written" "$(closed)"
+
+# ---- provider refusals follow the default branch, and say why ----
+for m in 'jira|issue close X-7 --comment done' 'jira|board move X-7 Done' 'jira|issue create T --labels approved' \
+         'github|issue close 9 --comment done' 'github|issue label 7 --add approved'; do
+    read -r -a args <<< "${m#*|}"
+    a=jira; [ "${m%%|*}" = jira ] || a=gh
+    run_prov "${m%%|*}" PROJECT_DIR="${GR}/${a}-on" HOME="$GHOME" STUB_STATE="In Review" -- "${args[@]}"
+    assert_eq "${S}${m%%|*} ${m#*|}, default on, folder off: refused with a warning" "1|no write|warned" "$(closed)|$(warned)"
+    run_prov "${m%%|*}" PROJECT_DIR="${GR}/${a}-off" HOME="$GHOME" STUB_STATE="In Review" -- "${args[@]}"
+    assert_eq "${S}${m%%|*} ${m#*|}, default off, folder off: done, no warning" "0|written|quiet" "$(closed)|$(warned)"
+done
+
+# ---- awk is missing: the text cannot be read, so the protection stays on ----
+run_prov github PROJECT_DIR="${GR}/both-off" HOME="$GHOME" PATH="${GR}/noawk:${STUB}:${PATH}" -- provider gate
+got=$(gate_json "$OUT")
+assert_eq "${S}provider gate without awk: on" "0|on|on" "${RC}|${got%|*}"
+gate_hook "${GR}/both-off" 'gh issue close 5' PATH="${GR}/noawk:${PATH}"
+assert_eq "${S}hook without awk: direct close denied" "deny" "$H_DEC"
+gate_hook "${GR}/both-off" 'x.sh board approve 5' PATH="${GR}/noawk:${PATH}"
+assert_eq "${S}hook without awk: board approve asks" "ask" "$H_DEC"
+for m in 'x.sh issue close 5 --force' 'x.sh board move 5 done'; do
+    gate_hook "${GR}/plain-on" "$m" PATH="${GR}/noawk:${PATH}"
+    case "$H_DEC" in ask|deny) got=answered ;; *) got="$H_DEC" ;; esac
+    assert_eq "${S}hook without awk: ${m} gets an answer" "answered" "$got"
+done
+
+# ---- git is asked only when the folder switches something off ----
+for m in plain-on:none plain-off:git; do
+    : > "${GR}/git.log"
+    run_prov github PROJECT_DIR="${GR}/${m%:*}" HOME="$GHOME" PATH="${GR}/trace:${STUB}:${PATH}" -- provider gate
+    got=none; [ ! -s "${GR}/git.log" ] || got=git
+    assert_eq "${S}provider gate, ${m%:*}: git started" "0|${m#*:}" "${RC}|${got}"
+done
+conf
+}
+
+for m in hook lib; do
+    assert_eq "${m}: the effective gates block is there once" "1|1" \
+        "$(grep -c '^_cc_gates()' "${GR}/copy-${m}.sh" || true)|$(grep -c '^# <<< effective gates' "${GR}/copy-${m}.sh" || true)"
+done
+assert_eq "both copies of _cc_gates are identical" "same" \
+    "$([ -s "${GR}/copy-hook.sh" ] && cmp -s "${GR}/copy-hook.sh" "${GR}/copy-lib.sh" && echo same || echo different)"
+
 SHELL_UNDER_TEST="$BASH"
 run_cases ""
 run_check_cases ""
 run_approve_cases ""
 run_guard_cases ""
+run_gate_cases ""
 if [ -x /bin/bash ] && [ "$(/bin/bash -c 'echo ${BASH_VERSINFO[0]}')" = "3" ]; then
     SHELL_UNDER_TEST=/bin/bash
     run_cases "bash 3.2: "
     run_check_cases "bash 3.2: "
     run_approve_cases "bash 3.2: "
     run_guard_cases "bash 3.2: "
+    run_gate_cases "bash 3.2: "
 else
     _skip "bash 3.2 not available (/bin/bash is not 3.x)"
 fi

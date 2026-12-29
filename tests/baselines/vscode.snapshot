@@ -4,14 +4,14 @@
 17f2dcdc65b30b218d94fc794dcbc43e	./.cognitive-core/cognitive-core/check-update.sh
 2fc08fe8f49e21e94118f1a82877a374	./.cognitive-core/cognitive-core/context-cleanup.sh
 a5afaa60a4328f9bf51d34a6b228d6b4	./.cognitive-core/cognitive-core/health-check.sh
-0dea940210a5422d3933dc42d82aed0d	./.cognitive-core/cognitive-core/version.json
+7a92f9aa899955d0a8faa976e6e79aa6	./.cognitive-core/cognitive-core/version.json
 47b561a9cb3594c789ecad8b6b8e6766	./.cognitive-core/compact-rules.md
 59572ce3152ae50bf90a0a9404b84dd9	./.cognitive-core/fitness-checks.sh
 93a614f0d620a8305b6f7ed86bf2ad36	./.cognitive-core/gitattributes-lang
 c3e0c99f2107171af0da02169a507681	./.cognitive-core/gitignore
 e3841a6595b581a790782b7a911a3317	./.cognitive-core/hooks/_lib.sh
 f9b1446debb4fcfd3009761241072b7b	./.cognitive-core/hooks/setup-env.sh
-55fe13da7f96a433bbc039e9f3612af8	./.cognitive-core/hooks/validate-bash.sh
+dd708024981a3a553b443be37a799b3d	./.cognitive-core/hooks/validate-bash.sh
 6fc129bd500c4592b008a31178751125	./.cognitive-core/lint-config.sh
 2a195931dc68c5643bf526eb65cdc53f	./.cognitive-core/mcp-config.json
 48f743766d39f29c79f9081d13dcd430	./.cognitive-core/mcp-server/TOOLS.md
@@ -33,5 +33,5 @@ d89d54295df7e14cf16bba3323df19ca	./.cognitive-core/mcp-server/tools/utils.py
 d758904083df4f0711bfdef7f7404d1d	./.cognitive-core/skills/python-patterns/SKILL.md
 a62afffa41122710aee438bb9f9bf862	./.cognitive-core/skills/session-resume/SKILL.md
 f9f0db6dd2311397314240ada5004da3	./.gitattributes
-c0017c2b27814917d3fff0cc24f98f4f	./.github/copilot-instructions.md
+4d66b595b1272cf8b5ba5a8945af2bfc	./.github/copilot-instructions.md
 e3639925430b227d27876dcb2a277c3a	./.vscode/mcp.json
