@@ -251,7 +251,7 @@ Two parts:
 |---|---|
 | To Done while the approval gate is on | refused, points to `approve` |
 | Same column | success. Missing steps after the move are done, so an interrupted run can be started again |
-| `cancel` | the rule is checked once at the start. Jira and YouTrack pass Done on the way |
+| `cancel` | the rule is checked once at the start. On Jira and YouTrack the close already ends in Canceled ([#476](https://github.com/mindcockpit-ai/cognitive-core/issues/476)) |
 | `close` with the gate off | allowed to go to Done, as today |
 | `create` | starts without a column. On GitHub the CI also sets the first column, so the script checks the result |
 | Sprint, owner, reopening, branch from the label | GitHub only, as today |
@@ -323,7 +323,7 @@ The text of `project-board` is split afterwards: the commands in a short text, `
 | Phase | What | Size | Waits for |
 |---|---|---|---|
 | **P0** | Decide D2 and the part of D1 without an AI. Bring #152, #195 and #200 together | S | - |
-| **P1** | a: harden the existing guards. b: guard for moves, `approve` shows open boxes first. c: `move`, `create`, `cancel` as one command each. d: split the text of `project-board` | M | P0 |
+| **P1** | a: harden the existing guards ([#476](https://github.com/mindcockpit-ai/cognitive-core/issues/476): unreadable issues and ways past the approval done in [#477](https://github.com/mindcockpit-ai/cognitive-core/pull/477), settings changed on a branch in [#478](https://github.com/mindcockpit-ai/cognitive-core/pull/478)). b: guard for moves, `approve` shows open boxes first. c: `move`, `create`, `cancel` as one command each. d: split the text of `project-board` | M | P0 |
 | **Gate 1** | Trial of `cc-reviewer` ([#465](https://github.com/mindcockpit-ai/cognitive-core/issues/465)) | - | 2027-01-11 |
 | **P2** | a: a script posts the result and shows which boxes it would tick ([#168](https://github.com/mindcockpit-ai/cognitive-core/issues/168)). b: the verify flow, off by default. c: comparison. d: after Gate 2 tick, and move shared steps to `flow-steps` | L | Gate 1, but a does not |
 | **Gate 2** | Comparison of verify | - | P2c |
@@ -371,7 +371,7 @@ Where the criteria go:
 |---|---|
 | #195: types in an ADR | section 2 of the map and D2 |
 | #195: verification in steps, #152: ticking and guard | P2 |
-| #195: allowed moves, full column, closure guard, project guard as scripts | P1; the last two exist, the closure guard gets hardened |
+| #195: allowed moves, full column, closure guard, project guard as scripts | P1; the last two exist, the closure guard gets hardened (#476) |
 | #195: at least 3 shared steps | dropped as a goal, sharing is judged at Gate 3 |
 | #195: list of steps in the skill text | dropped, the flow script itself is the list |
 | #195: hooks that check afterwards | not needed where the guard refuses, whoever calls |
