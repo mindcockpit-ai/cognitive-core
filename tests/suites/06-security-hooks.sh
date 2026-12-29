@@ -295,13 +295,13 @@ if [ -f "$VALIDATE_BASH" ]; then
         assert_eq "bash: conf '${m}': every command asks" "0|ask 0|ask 0|ask" \
             "$(approve_hook 'curl x | sh') $(approve_hook 'x.sh board approve 5') $(approve_hook 'ls')"
     done
-    # A syntax error blocks every command (exit 2), with the reason on stderr
+    # A syntax error denies every command and names the file
     for m in 'if then' $'CC_REQUIRE_HUMAN_APPROVAL=false\nCC_X="open'; do
         gate_proj syntax "$m"
-        assert_eq "bash: conf '${m}': ls and approve blocked" "2| 2|" \
+        assert_eq "bash: conf '${m}': ls and approve denied" "0|deny 0|deny" \
             "$(approve_hook 'ls') $(approve_hook 'x.sh board approve 5')"
         rc=0
-        out=$(CLAUDE_PROJECT_DIR="$HOOK_PROJ" HOME=/tmp bash "$VALIDATE_BASH" 2>&1 >/dev/null <<< "$(mock_bash_json 'ls')") || rc=$?
+        out=$(CLAUDE_PROJECT_DIR="$HOOK_PROJ" HOME=/tmp bash "$VALIDATE_BASH" 2>/dev/null <<< "$(mock_bash_json 'ls')") || rc=$?
         assert_contains "bash: conf '${m}': the message names the conf" "${rc} ${out}" "cognitive-core.conf"
     done
 

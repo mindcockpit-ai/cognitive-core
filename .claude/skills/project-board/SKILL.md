@@ -307,8 +307,8 @@ Set `CC_REQUIRE_HUMAN_APPROVAL="false"` for fully autonomous workflows.
 
 **A branch cannot switch it off.** `CC_REQUIRE_HUMAN_APPROVAL` and `CC_REQUIRE_CLOSURE_VERIFICATION` count as the stricter of two places: the conf in the folder and the conf on the default branch of `origin`, as of the last `git fetch`. Switching on counts at once, switching off after the merge. `provider gate` shows the result and the reason.
 - Only `false` switches off. Every other value and the environment do not. On the default branch it has to be one plain line without variables or conditions
-- When the default branch cannot be determined or read, both stay on. An unknown default branch: `git remote set-head origin -a`
-- A conf that git does not track, and a project without git or without branches of `origin` (also a renamed `origin` or a worktree of a bare clone): the folder decides alone
+- When the default branch cannot be determined or read, both stay on. An unknown default branch: `git remote set-head origin -a`. Without `origin/HEAD`, `origin/main` or else `origin/master` counts; run the command too when the default branch has another name
+- The folder decides alone when git does not track the conf and the default branch has none either, and in a project without git or without branches of `origin` (also a renamed `origin` or a worktree of a bare clone)
 - Only the closure check off: a direct close is allowed without the checks, also from To Be Tested. The questions before `board approve`, the `approved` label, a forced close and a move to Done stay
 - This stops a changed setting, not a hostile branch: that one can change the scripts too. Checking out a foreign branch means trusting its code
 
@@ -499,7 +499,7 @@ If no `--plan` flag but `CC_ISSUE_ATTACH_PLAN=true`, check for an active plan fi
 With several numbers, run the steps once per issue.
 
 1. Check for acceptance criteria — if present, verify all are PASS before proceeding
-2. Close the issue (the provider's closure guard runs first and exits `1` if it refuses). With the gate on (`CC_REQUIRE_HUMAN_APPROVAL` not `false`), closing an issue in To Be Tested is refused and points to `/project-board approve <N>`; relay that. Never add `--force` on your own: it skips every check, the hook asks the user and the use is written to the security log.
+2. Close the issue (the provider's closure guard runs first and exits `1` if it refuses). With the gate on (`provider gate`: `approval` is `on`), closing an issue in To Be Tested is refused and points to `/project-board approve <N>`; relay that. Never add `--force` on your own: it skips every check, the hook asks the user and the use is written to the security log.
 3. With the gate off, check the status; if the issue is not in Done, move it there yourself (covers repos without the board workflow; on Jira/YouTrack the close already transitions to Done):
 ```bash
 $PB_SCRIPT issue close <N> --comment "<comment>" || exit

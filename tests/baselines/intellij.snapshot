@@ -4,14 +4,14 @@
 17f2dcdc65b30b218d94fc794dcbc43e	./.cognitive-core/cognitive-core/check-update.sh
 2fc08fe8f49e21e94118f1a82877a374	./.cognitive-core/cognitive-core/context-cleanup.sh
 a5afaa60a4328f9bf51d34a6b228d6b4	./.cognitive-core/cognitive-core/health-check.sh
-acb77fe2f428df15f5e22e064cbb5f41	./.cognitive-core/cognitive-core/version.json
+1410d9b1a55ee0050f677b014bf25301	./.cognitive-core/cognitive-core/version.json
 47b561a9cb3594c789ecad8b6b8e6766	./.cognitive-core/compact-rules.md
 59572ce3152ae50bf90a0a9404b84dd9	./.cognitive-core/fitness-checks.sh
 93a614f0d620a8305b6f7ed86bf2ad36	./.cognitive-core/gitattributes-lang
 c3e0c99f2107171af0da02169a507681	./.cognitive-core/gitignore
 e3841a6595b581a790782b7a911a3317	./.cognitive-core/hooks/_lib.sh
 f9b1446debb4fcfd3009761241072b7b	./.cognitive-core/hooks/setup-env.sh
-5d020009c35684d4e76704008fed96a4	./.cognitive-core/hooks/validate-bash.sh
+dd708024981a3a553b443be37a799b3d	./.cognitive-core/hooks/validate-bash.sh
 6fc129bd500c4592b008a31178751125	./.cognitive-core/lint-config.sh
 2a195931dc68c5643bf526eb65cdc53f	./.cognitive-core/mcp-config.json
 48f743766d39f29c79f9081d13dcd430	./.cognitive-core/mcp-server/TOOLS.md

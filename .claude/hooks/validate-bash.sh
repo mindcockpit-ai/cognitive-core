@@ -22,7 +22,11 @@ if [ "$_CONF_RC" -ne 0 ]; then
     for _CONF in "$_GATE_PROJECT/cognitive-core.conf" "$_GATE_PROJECT/.claude/cognitive-core.conf" "$HOME/.cognitive-core/defaults.conf"; do
         [ -f "$_CONF" ] || continue
         # The settings after a syntax error are lost, so nothing passes until it is repaired
-        "${BASH:-bash}" -n "$_CONF" >/dev/null 2>&1 || { cat >/dev/null; echo "Blocked: syntax error in ${_CONF}, repair it first" >&2; exit 2; }
+        "${BASH:-bash}" -n "$_CONF" >/dev/null 2>&1 || {
+            cat >/dev/null
+            _cc_json_pretool_deny "Blocked: syntax error in ${_CONF}. No command is checked or allowed until it is repaired."
+            exit 0
+        }
         break
     done
 fi

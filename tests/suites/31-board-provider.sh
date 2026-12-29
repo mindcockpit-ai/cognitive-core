@@ -1336,7 +1336,10 @@ rows_check() {
     wait
     while [ "$i" -lt "$n_rows" ]; do
         i=$((i + 1))
+        label="row ${i}"; want_p=""; want_h=""
         { read -r label; read -r want_p; read -r got_p; read -r want_h; read -r got_h; } < "${GR}/rows/${i}" || true
+        # A row that stopped half-way must not pass
+        : "${want_p:=a result}" "${want_h:=a result}"
         assert_eq "${S}provider gate, ${label}" "$want_p" "$got_p"
         assert_eq "${S}hook, ${label}" "$want_h" "$got_h"
     done
