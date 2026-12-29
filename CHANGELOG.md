@@ -126,6 +126,16 @@
 
 - `core/git-hooks/check-forbidden-chars.sh`: optional `EXCLUDE` config directive — space-separated path prefixes to skip (e.g. vendored/framework directories that legitimately contain AI-tell characters in comments).
 
+### Changed
+
+- project-board: an issue is closed only when its status and content could be read ([#476](https://github.com/mindcockpit-ai/cognitive-core/issues/476)). What existing installations notice:
+  - Jira and YouTrack without a status map: the approval check now also applies to the default test columns ("In Review", "To Verify"). Projects with other column names set `CC_JIRA_STATUS_MAP` or `CC_YOUTRACK_STATUS_MAP`
+  - Jira: open task items in the description block a close
+  - Jira and YouTrack: a cancellation ends in Canceled, no longer in Done. The project needs such a status, and on Jira a transition to it; another name is set with `canceled=` in the status map
+  - When the board cannot be read, closing stops with exit 2. `issue close --force` still closes: it skips every check and is written to the security log
+  - With the approval gate on, only `board approve` sets the `approved` label
+  - The hook asks before `issue close --force`, `board move <N> done`, a new issue with the `approved` label, and a direct close with a cancellation comment
+
 ### Fixed
 
 - `core/git-hooks/check-forbidden-chars.sh` is now pure ASCII — a stray `§` in a comment would have failed the hook's own ASCII-only check when committed under a project that lints `.sh` in ASCII mode.

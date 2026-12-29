@@ -977,9 +977,13 @@ else
     _fail "closure guard: cancel from Done was not blocked - got: $guard_cancel_done_test"
 fi
 
-# --force flag -> bypass
+# --force flag -> bypass, logged in the project (a temp one)
+force_proj=$(create_test_dir)
+mkdir -p "${force_proj}/.claude"
 guard_force_test=$(bash -c "
     set -euo pipefail
+    unset CLAUDE_PROJECT_DIR
+    export PROJECT_DIR='${force_proj}'
     export CC_GITHUB_OWNER='test-owner'
     export CC_GITHUB_REPO='test-owner/test-repo'
     export CC_PROJECT_ID='PVT_test'
@@ -998,6 +1002,8 @@ if [[ $guard_force_exit -eq 0 ]]; then
 else
     _fail "closure guard: --force did not bypass - got: $guard_force_test"
 fi
+assert_eq "closure guard: --force is written to the security log" "1" \
+    "$(grep -c 'closure-guard-force.*42' "${force_proj}/.claude/cognitive-core/security.log" 2>/dev/null || true)"
 
 # =============================================================================
 # Section 35: Closure guard - acceptance criteria check
@@ -1093,7 +1099,7 @@ else
     _fail "closure guard: did not block Canceled status - got: $guard_canceled_status_test"
 fi
 
-# T2: Jira ADF dict body - isinstance(body, dict) branch
+# T2: Jira ADF description - an open taskItem refuses the close (#476)
 guard_adf_test=$(bash -c "
     set -euo pipefail
     export CC_JIRA_URL='https://test.atlassian.net'
@@ -1102,17 +1108,12 @@ guard_adf_test=$(bash -c "
     export CC_REQUIRE_HUMAN_APPROVAL='false'
     source '${MOCK_PROVIDERS_DIR}/jira.sh'
     pb_board_status() { echo '{\"status\":\"In Progress\"}'; }
-    pb_issue_view() { echo '{\"fields\":{\"description\":{\"type\":\"doc\",\"content\":[{\"type\":\"taskList\",\"content\":[{\"type\":\"taskItem\",\"attrs\":{\"state\":\"TODO\"}}]}]}},\"body\":null,\"description\":{\"type\":\"doc\"}}'; }
+    pb_issue_view() { echo '{\"fields\":{\"description\":{\"type\":\"doc\",\"content\":[{\"type\":\"taskList\",\"content\":[{\"type\":\"taskItem\",\"attrs\":{\"state\":\"TODO\"}}]}]}}}'; }
     _pb_closure_guard TEST-42 2>&1
-" 2>&1)
-guard_adf_exit=$?
+" 2>&1) && guard_adf_exit=0 || guard_adf_exit=$?
 
-# ADF body becomes a dict -> json.dumps -> no checkbox regex match -> allowed (no criteria found)
-if [[ $guard_adf_exit -eq 0 ]]; then
-    _pass "closure guard: Jira ADF dict body handled (isinstance branch)"
-else
-    _fail "closure guard: Jira ADF body crashed (exit $guard_adf_exit) - got: $guard_adf_test"
-fi
+assert_eq "closure guard: Jira ADF open taskItem: exit 1" "1" "$guard_adf_exit"
+assert_contains "closure guard: Jira ADF open taskItem: message" "$guard_adf_test" "1 of 1 acceptance criteria unchecked"
 
 # T3: YouTrack description field fallback
 guard_yt_desc_test=$(bash -c "
@@ -1192,13 +1193,6 @@ if grep -n 'Approved by @' "${ROOT_DIR}/core/hooks/validate-bash.sh" | grep -v '
     _fail "validate-bash: 'Approved by @' exemption still present"
 else
     _pass "validate-bash: no 'Approved by @' exemption"
-fi
-
-# "Canceled:" should still be exempt
-if grep -qF '"Canceled:"' "${ROOT_DIR}/core/hooks/validate-bash.sh" 2>/dev/null; then
-    _pass "validate-bash: 'Canceled:' exemption present"
-else
-    _fail "validate-bash: 'Canceled:' exemption missing"
 fi
 
 # GitHub pb_issue_close: neutral marker, no "Approved by @" (#364)

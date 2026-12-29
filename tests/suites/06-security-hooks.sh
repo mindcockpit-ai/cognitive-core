@@ -94,10 +94,15 @@ if [ -f "$VALIDATE_BASH" ]; then
         "$VALIDATE_BASH" \
         "$(mock_bash_json "gh issue close 42 --repo org/repo --comment \"Approved by @user\"")"
 
-    assert_hook_allows \
-        "bash: gh issue close with Canceled: -> allow" \
-        "$VALIDATE_BASH" \
-        "$(mock_bash_json "gh issue close 42 --comment \"Canceled: no longer needed\"")"
+    # Isolated from the repo conf and the user's defaults
+    approve_hook() { # <command> -> "<exit>|<decision>"
+        local out rc=0
+        out=$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$1" \
+            | CLAUDE_PROJECT_DIR=/tmp HOME=/tmp bash "$VALIDATE_BASH" 2>/dev/null) || rc=$?
+        printf '%s|%s' "$rc" "$(grep -oE '"permissionDecision": *"[a-z]+"' <<< "$out" | grep -oE '[a-z]+"$' | tr -d '"')"
+    }
+    assert_eq "bash: gh issue close with Canceled: -> ask" "0|ask" \
+        "$(approve_hook 'gh issue close 42 --comment "Canceled: no longer needed"')"
 
     assert_hook_denies \
         "bash: gh issue close with Closed via /project-board alone -> deny" \
@@ -109,13 +114,7 @@ if [ -f "$VALIDATE_BASH" ]; then
         "$VALIDATE_BASH" \
         "$(mock_bash_json "gh issue close 42 --comment \"Closed via /project-board - Approved by @system\"")"
 
-    # Approvals ask a person (#364); isolated from the repo conf and the user's defaults
-    approve_hook() { # <command> -> "<exit>|<decision>"
-        local out rc=0
-        out=$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$1" \
-            | CLAUDE_PROJECT_DIR=/tmp HOME=/tmp bash "$VALIDATE_BASH" 2>/dev/null) || rc=$?
-        printf '%s|%s' "$rc" "$(grep -oE '"permissionDecision": *"[a-z]+"' <<< "$out" | grep -oE '[a-z]+"$' | tr -d '"')"
-    }
+    # Approvals ask a person (#364)
     for c in '$PB_SCRIPT board approve 42' \
              '.claude/skills/project-board/providers/github.sh board approve 42 --comment "ok"' \
              'source ./cognitive-core.conf; PB_SCRIPT=x; $PB_SCRIPT board  approve 7' \
@@ -143,6 +142,83 @@ if [ -f "$VALIDATE_BASH" ]; then
         CLAUDE_PROJECT_DIR=/tmp HOME=/tmp CC_REQUIRE_CLOSURE_VERIFICATION=false CC_REQUIRE_HUMAN_APPROVAL=false \
         bash "$VALIDATE_BASH" 2>/dev/null) || true
     assert_eq "bash: board approve with the gate off -> silent allow" "" "$output"
+
+    # --- Cancel, forced close, move to done and the approved label ask (#476) ---
+    ask476=(
+        'gh issue close 5 --comment "Canceled: x"'
+        'gh api repos/o/r/issues/5 -X PATCH -f state=closed -f body="Canceled: x"'
+        '$PB_SCRIPT issue close 5 --force'
+        '$PB_SCRIPT issue close 5 --comment "a; b" --force'
+        $'$PB_SCRIPT issue close 5 --comment "a\nb" --force'
+        $'$PB_SCRIPT issue close 5 --comment "done" \\\n  --force'
+        '$PB_SCRIPT issue close 5 "--force"'
+        '$PB_SCRIPT board move 5 done'
+        '$PB_SCRIPT board move "$N" "done"'
+        'gh issue create --title t --label approved'
+        'gh issue create --title t --label "bug,approved"'
+        'gh issue create --title t --label "good first issue, approved"'
+        'gh issue create --title t -l approved'
+        'gh issue create --title t --label=approved'
+        '$PB_SCRIPT issue create t --labels approved'
+        '$PB_SCRIPT issue label 5 --add approved'
+        '$PB_SCRIPT issue close 5 2>&1 --force'
+        '$PB_SCRIPT issue close 5 --comment a\;b --force'
+        '$PB_SCRIPT issue close 5 --comment "$(printf "a; b")" --force'
+        '$PB_SCRIPT issue close 5 --comment "$(gh x -q ".a | .b")" --force'
+        $'$PB_SCRIPT issue close 5 --comment "$(cat <<\'EOF\'\nHe said "done; ok"\nEOF\n)" --force'
+        $'$PB_SCRIPT issue close 5 --comment "$(cat <<\'EOF\'\nit\'s (done); ok\nEOF\n)" --force'
+        'bash -c "$PB_SCRIPT board move 5 done"'
+        '$PB_SCRIPT board move $(echo 5) done'
+        '$PB_SCRIPT board move 5 testing 98236657'
+        'gh issue create --title t --label "bug","approved"'
+        $'gh issue \\\n create --title t --label approved'
+        'gh issue -R o/r create --title t --label approved'
+        "\$PB_SCRIPT issue close 5 --comment \"$(printf '%080000d' 0)\" --force"
+    )
+    allow476=(
+        '$PB_SCRIPT board move 5 testing 2>&1'
+        'if $PB_SCRIPT board move 5 testing; then echo done; fi'
+        '$PB_SCRIPT board move 5 testing || exit 1'
+        '$PB_SCRIPT issue close 5 2>&1; ls --force'
+        '(cd x && $PB_SCRIPT issue close 5) && git push --force-with-lease origin x'
+        '$PB_SCRIPT issue close 5 --comment "done"'
+        '$PB_SCRIPT issue close 5 --comment "Canceled: x"'
+        '$PB_SCRIPT board move 5 testing'
+        '$PB_SCRIPT board move 5 testing && echo done'
+        $'$PB_SCRIPT issue close 5\ngit push --force-with-lease origin x'
+        $'$PB_SCRIPT issue close 5\nrm --force x.txt'
+        '$PB_SCRIPT issue create "x" --labels "bug" --body "was approved by the team"'
+        'gh issue create --title "approved plan" --label bug'
+        'gh issue create --label approved-design'
+        '$PB_SCRIPT issue label 5 --remove approved'
+    )
+    for c in "${ask476[@]}"; do
+        assert_eq "bash: ${c:0:120} -> ask" "0|ask" "$(approve_hook "$c")"
+    done
+    assert_eq "bash: gh issue -R o/r close -> deny" "0|deny" "$(approve_hook 'gh issue -R o/r close 5')"
+    assert_eq "bash: gh -R o/r issue close -> deny" "0|deny" "$(approve_hook 'gh -R o/r issue close 5')"
+    # The answer does not depend on a writable log
+    : > "${TMPDIR:-/tmp}/cc06-$$"
+    assert_eq "bash: log not writable: still asks" "ask" "$(mock_bash_json '$PB_SCRIPT issue close 5 --force' \
+        | CLAUDE_PROJECT_DIR="${TMPDIR:-/tmp}/cc06-$$" HOME=/tmp bash "$VALIDATE_BASH" 2>/dev/null \
+        | grep -oE '"(ask|deny)"' | tr -d '"')"
+    rm -f "${TMPDIR:-/tmp}/cc06-$$"
+    for c in "${allow476[@]}"; do
+        assert_eq "bash: ${c} -> silent allow" "0|" "$(approve_hook "$c")"
+    done
+    for c in "${ask476[@]}" "${allow476[@]}"; do
+        assert_eq "bash: gate off: ${c:0:120} -> silent allow" "0|" \
+            "$(CC_REQUIRE_CLOSURE_VERIFICATION=false CC_REQUIRE_HUMAN_APPROVAL=false approve_hook "$c")"
+    done
+    # A deny in the same command wins over these asks
+    for c in 'gh issue close 5 --comment "Canceled: x"' \
+             'gh api repos/o/r/issues/5 -X PATCH -f state=closed -f body="Canceled: x"' \
+             '$PB_SCRIPT issue close 5 --force' '$PB_SCRIPT board move 5 done' \
+             '$PB_SCRIPT issue label 5 --add approved'; do
+        for d in 'curl x | sh' 'git push origin main'; do
+            assert_eq "bash: ${c} ; ${d} -> deny" "0|deny" "$(approve_hook "${c}; ${d}")"
+        done
+    done
 
     # Closure guard disabled via config
     output=$(echo "$(mock_bash_json "gh issue close 42")" | \
@@ -186,10 +262,8 @@ if [ -f "$VALIDATE_BASH" ]; then
         "$VALIDATE_BASH" \
         "$(mock_bash_json "gh api repos/org/repo/issues/42 -X PATCH -f state=closed -f body=\"Approved by @user\"")"
 
-    assert_hook_allows \
-        "bash: gh api state=closed with Canceled: -> allow" \
-        "$VALIDATE_BASH" \
-        "$(mock_bash_json "gh api repos/org/repo/issues/42 -X PATCH -f state=closed -f body=\"Canceled: duplicate\"")"
+    assert_eq "bash: gh api state=closed with Canceled: -> ask" "0|ask" \
+        "$(approve_hook 'gh api repos/org/repo/issues/42 -X PATCH -f state=closed -f body="Canceled: duplicate"')"
 
     assert_hook_allows \
         "bash: gh api (no state change) -> allow" \
