@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from cc_base import PRIVATE_ENV, Json, Run, StepError, conf_value
-from cc_verify import RESULTS, SEVERITIES, answer_errors
+from cc_collect import join
+from cc_verify import RESULTS, SEVERITIES, answer_errors, clean
 
 ZWSP = "\u200b"
 MAX_USD, MAX_TOKENS = 20, 5_000_000  # a slip in a setting must not cost more
@@ -291,8 +292,33 @@ def prompt_for(package: Json, questions: List[str]) -> str:
     return text.replace("@", "@" + ZWSP)
 
 
+def package_names(run: Run) -> List[str]:
+    return sorted((p.stem for p in run.folder.glob("package-P*.json")), key=lambda n: int(n.rsplit("P", 1)[1]))
+
+
+def compare(run: Run, answers: List[Json]) -> Json:
+    """The package that compares the others, made from their answers."""
+    def line(text: Any) -> str:
+        return " ".join(clean(str(text)).split())
+
+    found, unanswered, wanted = [], [], []
+    for answer in answers:
+        for part in answer["answers"]:
+            if part["result"] == "cannot_tell":
+                unanswered.append((answer["package"], part["question"], line(part["reason"])))
+            found += [f"{answer['package']}, {f['severity']}, {line(f['path'] or 'whole change')}:{f['line'] or '-'}: {line(f['problem'])}"
+                      for f in part.get("findings", []) if f["severity"] != "positive"]
+        needs = answer.get("needs")
+        wanted += list(dict.fromkeys(re.sub(r"^\./", "", str(n.get("path"))) for n in needs[:5] if isinstance(n, dict))) \
+            if isinstance(needs, list) else []
+    return join(run, found, unanswered, wanted)
+
+
 def judge(run: Run, client: str, model: str, budget: float, seconds: int = 600) -> Json:
-    """What is wrong or missing? One call per package, one more when the form is wrong."""
+    """What is wrong or missing? One call per package, one more when the form is wrong.
+
+    Several packages: one last call compares them.
+    """
     check_client(run, client)
     in_tokens = CLIENTS[client].unit == "tokens"
     if not CLIENTS[client].model.fullmatch(model):
@@ -300,8 +326,10 @@ def judge(run: Run, client: str, model: str, budget: float, seconds: int = 600) 
     most = MAX_TOKENS if in_tokens else MAX_USD
     if not 0 < budget <= most:  # false for "nan" too
         raise StepError(f"the budget must be above 0 and at most {most}")
-    questions = [q["id"] for q in run.settings["questions"]]
-    names = sorted((p.stem for p in run.folder.glob("package-P*.json")), key=lambda n: int(n.rsplit("P", 1)[1]))
+    for name in package_names(run):
+        if run.read(name).get("joins"):  # from an earlier start
+            (run.folder / f"{name}.json").unlink()
+    names = package_names(run)
     if not names:
         raise StepError("there is no package")
     for old in run.folder.glob("answer-P*.json"):
@@ -309,8 +337,11 @@ def judge(run: Run, client: str, model: str, budget: float, seconds: int = 600) 
     calls: List[Json] = []
     spent = 0.0
     failed: List[str] = []
-    for name in names:
-        package = run.read(name)
+
+    def ask(package: Json) -> Optional[Json]:
+        """The answer, or None when there is no complete one."""
+        nonlocal spent
+        questions = package.get("questions") or [q["id"] for q in run.settings["questions"]]
         first = prompt_for(package, questions)
         prompt, answer, problems = first, None, ["the budget is used up"]
         for attempt in (1, 2):
@@ -347,6 +378,12 @@ def judge(run: Run, client: str, model: str, budget: float, seconds: int = 600) 
             answer = {"step": "JUDGE", "format": 1, "status": "FAILED", "reason": problems[0], "package": package["id"],
                       "round": 1, "judged_by": {"client": client, "model": model}, "answers": []}
         run.save(f"answer-{package['id']}-1", answer)
+        return None if problems else answer
+
+    answers = [ask(run.read(name)) for name in names]
+    complete = [a for a in answers if a is not None]
+    if len(names) > 1 and len(complete) == len(names):  # without all answers there is no result anyway
+        ask(compare(run, complete))
     totals = {k: sum(c.get(k) or 0 for c in calls) for k in ("input", "output", "cache_read", "cache_creation", "cost_usd", "seconds")}
     if in_tokens:
         totals["cost_usd"] = None  # the client does not report it

@@ -179,8 +179,10 @@ def verify(run: Run) -> Json:
     for name in names:
         package = run.read(name)
         answer, missing = last_answer(run, package["id"])
-        errors = [missing] if missing else answer_errors(answer, package, questions)
+        errors = [missing] if missing else answer_errors(answer, package, package.get("questions") or questions)
         entry: Json = {"id": package["id"], "targets": package["targets"], "complete": not errors}
+        if package.get("joins"):
+            entry["joins"] = True
         if errors:
             entry["errors"] = [visible(str(e)) for e in errors]
         if isinstance(answer, dict) and isinstance(answer.get("judged_by"), dict):
@@ -191,7 +193,7 @@ def verify(run: Run) -> Json:
                   for r in json.loads(p.read_text(encoding="utf-8"))["results"]}
         answers = answer.get("answers") if isinstance(answer, dict) else None
         wanted = answer.get("needs") if isinstance(answer, dict) else None
-        needs += [{"path": clean(str(n.get("path"))), "reason": clean(str(n.get("reason")))}
+        needs += [{"package": package["id"], "path": clean(str(n.get("path"))), "reason": clean(str(n.get("reason")))}
                   for n in (wanted if isinstance(wanted, list) else [])[:5] if isinstance(n, dict)]
         # An answer with a gap is not complete, but its findings are still worth a look
         for part in answers if isinstance(answers, list) else []:
@@ -209,7 +211,7 @@ def verify(run: Run) -> Json:
                                         "problem": clean(json.dumps(raw))[:1000], "reason": "; ".join(malformed)})
                     continue
                 finding = {k: raw.get(k) for k in ("id", "path", "line", "severity", "rule", "problem", "fix", "quote")}
-                finding.update(package=package["id"], question=question, evidence=raw.get("evidence", []),
+                finding.update(package=package["id"], question=question, evidence=[e.strip("[] ") for e in raw.get("evidence", [])],
                                tested_by=raw.get("tested_by", []))
                 reason = check(finding, shown, files, rules, probes)
                 for field in ("path", "problem", "fix", "quote"):
@@ -219,11 +221,27 @@ def verify(run: Run) -> Json:
                 else:
                     accepted.append(finding)
     accepted = merge_copies(accepted)
+    settled, not_joined = [], None
+    if len(packages) > 1:
+        last = packages[-1]
+        if last.get("joins") and last["complete"]:
+            unclear = {q["question"] for q in open_questions if q["package"] == last["id"]}
+            package = run.read(f"package-{last['id']}")
+            seen = {show_path(t["path"]) for t in targets if t.get("same_as", t["id"]) in package["shows"]}
+            needs = [n for n in needs if re.sub(r"^\./", "", n["path"]) not in seen]
+            changed = {show_path(t["path"]) for t in targets}
+            # Without a changed file that was asked for the comparison has a gap. Of other files the AI only knows the name.
+            unseen = {n["package"] for n in needs if re.sub(r"^\./", "", n["path"]) in changed}
+            settled = [q for q in open_questions if last["id"] not in unseen and [q["package"], q["question"]] in package["asks"]
+                       and q["question"] not in unclear and q["package"] not in unseen]
+            open_questions = [q for q in open_questions if q not in settled]
+        else:
+            not_joined = "; ".join(last["errors"]) if last.get("joins") else "there was no call for it"
     gaps = [f"{p['id']}: {'; '.join(p['errors'])}" for p in packages if not p["complete"]]
     if not packages:
         gaps.append("there is no package")
     return run.write("verified", "VERIFY", gaps, accepted=accepted, unconfirmed=unconfirmed, packages=packages,
-                     open_questions=open_questions, needs=needs)
+                     open_questions=open_questions, needs=needs, settled=settled, not_joined=not_joined)
 
 
 def clean(text: str) -> str:
@@ -288,13 +306,16 @@ def report(run: Run) -> Json:
     judged = {t for p in verified["packages"] for t in p["targets"]}
     missing = [show_path(t["path"]) for t in scope["targets"]
                if t["id"] not in judged | refused and not t.get("same_as")]
-    incomplete = [f"package {p['id']}: {'; '.join(p['errors'])}" for p in verified["packages"] if not p["complete"]]
+    incomplete = [f"package {p['id']}: {'; '.join(p['errors'])}" for p in verified["packages"]
+                  if not p["complete"] and not p.get("joins")]  # without the comparison the findings still count
     if not verified["packages"]:
         incomplete.append("there was nothing to judge")
     incomplete += [f"too large for a package: {path}" for path in missing]
 
     not_checked = [f"{show_path(w['path'])}: {w['reason']}" for w in gathered["withheld"]]
     not_checked += too_long_lines(gathered)
+    if verified["not_joined"]:
+        not_checked.append(f"the packages were not compared with each other: {verified['not_joined']}")
     not_checked += [f"question {q['question']}: {q['reason']}" for q in verified["open_questions"]]
     not_checked += [f"the AI would need {n['path']}: {n['reason']}" for n in verified["needs"]]
     not_checked += [f"{x['tool']}: {x['reason']}" for x in measured["results"] if x["status"] != "OK"]
@@ -308,6 +329,7 @@ def report(run: Run) -> Json:
     elif counts["error"] or against:
         verdict = "changes_needed"
     elif counts["warning"] or counts["info"] or unconfirmed or remarks or refused or verified["open_questions"] \
+            or verified["not_joined"] \
             or gathered["too_long"]:
         verdict = "ok_with_remarks"
     else:

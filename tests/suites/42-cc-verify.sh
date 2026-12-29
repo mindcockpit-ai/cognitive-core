@@ -121,6 +121,7 @@ go("target in no package", answer(), files={"package-P1.json": {**package, "targ
 # -- checks of one finding --
 go("file unknown", answer(finding(path="none.sh")), show=why)
 go("line not shown", answer(finding(path="other.txt", quote=None)), show=why)
+go("evidence in brackets", answer(finding(evidence=[f"[{link}]"])))
 go("evidence unknown", answer(finding(evidence=["M99"])), show=why)
 go("question is no evidence", answer(finding(evidence=[asked[0]])), show=why)
 go("quote wrong", answer(finding(quote="no such text")), show=why)
@@ -190,6 +191,7 @@ step file broken: 3 no_result, 0 confirmed, 0 unconfirmed, a step failed: 'rules
 target in no package: 3 no_result, 0 confirmed, 0 unconfirmed, too large for a package: settings.sh
 file unknown: 0 ok_with_remarks, 0 confirmed, 1 unconfirmed, the file does not exist
 line not shown: 0 ok_with_remarks, 0 confirmed, 1 unconfirmed, this line was not shown to the AI
+evidence in brackets: 0 changes_needed, 1 confirmed, 0 unconfirmed
 evidence unknown: 0 ok_with_remarks, 0 confirmed, 1 unconfirmed, the evidence M99 does not exist
 question is no evidence: 0 ok_with_remarks, 0 confirmed, 1 unconfirmed, the evidence Q9 does not exist
 quote wrong: 0 ok_with_remarks, 0 confirmed, 1 unconfirmed, the quoted text is not on this line

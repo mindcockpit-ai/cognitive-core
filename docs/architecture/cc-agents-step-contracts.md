@@ -59,7 +59,8 @@ From the profile and the context. No AI output can change it.
  "base": "commit before", "head": "commit after",
  "questions": [{"id": "Q1", "text": "Can it fail, and is the failure handled?"},
                {"id": "Q2", "text": "Which numbered rule is broken?"}],
- "limits": {"package_bytes": 40000, "links_per_rule": 10, "links_bytes": 15000},
+ "join_questions": ["Q4", "Q8"],
+ "limits": {"package_bytes": 80000, "overview_bytes": 6000, "join_bytes": 150000, "links_per_rule": 10, "links_bytes": 15000},
  "deny": []}
 ```
 
@@ -67,7 +68,7 @@ The questions are asked in the order given. `deny` holds the project's own addit
 
 **Where the settings come from:** `cognitive-core.conf` is read from the base commit, not from the change, so a change cannot weaken its own review. When git does not track the file, the one in the folder counts. When only the change adds it, the defaults count. A new file of the change never hides one that counts, and `CC_DELEGATE_DENY` is added up over all files that count. The file is read as text and never executed, and environment variables do not count. `run.json` records the file and the commit under `conf`.
 
-**The start script of `/cc-review` (`cc_review.py`)** finds the base branch, runs all steps with one call per package, and says what the result means for the merge: `PASS`, `FAIL`, or a person decides. A person decides when something was not shown or not answered: withheld files, changed lines above 2000 characters (`too_long` in `material.json`), linked tests that ran out of time, changed rule files (`sources` in `rules.json`) and changes to the review itself. It prints the command that records the result and never runs it. Exit code 0: the review is complete, 1: no result, 2: refused before any AI call.
+**The start script of `/cc-review` (`cc_review.py`)** finds the base branch, runs all steps with one call per package and one that compares several, and says what the result means for the merge: `PASS`, `FAIL`, or a person decides. A person decides when something was not shown or not answered: withheld files, changed lines above 2000 characters (`too_long` in `material.json`), linked tests that ran out of time, changed rule files (`sources` in `rules.json`) and changes to the review itself. It prints the command that records the result and never runs it. Exit code 0: the review is complete, 1: no result, 2: refused before any AI call.
 
 ### 1 SCOPE (script)
 
@@ -199,7 +200,11 @@ The result can differ between two runs, because tests can. All other script step
 
 Tool results have their own size limit (`tools_bytes`): every result keeps its line, passed tests share one, and the space for output is divided. So 30 failing tests do not push code out.
 
-The package is split only when it is larger than the limit. A target that does not fit even alone: `PARTIAL`, and the report names what was left out.
+The package is split only when it is larger than the limit. A target that does not fit even alone: `PARTIAL`, and the report names what was left out. `split.json` lists it under `too_large` with the bytes it needs, so `/cc-review` can warn before the first call.
+
+With several packages each one also lists the changed files of the others (package, kind, change, names of the functions), at most `overview_bytes` and never above the size limit. Files of the deny list are not in it.
+
+**The comparing package.** After the answers of all packages a script builds one more, `"joins": true`, with no targets of its own. It holds the open questions, the findings so far, the list of all files, and the changed files that the answers asked for in `needs`, the most wanted first, as long as they fit into `join_bytes`. Files that are missing are named. It is asked only the questions that were left open and those in `join_questions`; its `questions` field lists them. One package needs no comparison, and its text has no list.
 
 ### 7 JUDGE (AI)
 
@@ -267,6 +272,7 @@ The limit works between two answers of the client: a single answer can go over i
 
 - **Input:** the last answer of each package, all outputs of the steps before
 - **Output:** every finding: accepted, or unconfirmed with a reason. None is dropped silently. An answer with a gap makes the package incomplete, but its findings are still checked and shown.
+- **Several packages:** a question left open in a package is `settled` only when the comparing package got it (`asks`), answers it, and was shown every changed file that this package asked for (`shows`). When that call failed, `not_joined` says why: the findings count, but the result is never `ok`.
 
 ```json
 {"step": "VERIFY", "format": 1, "status": "OK",
@@ -313,7 +319,7 @@ The other label is `tool result`: the evidence is the output of lint or a test. 
 |---|---|
 | `no_result` | JUDGE failed for a package, a question has no answer, or a target was too large |
 | `changes_needed` | at least one accepted `error`, or a test that fails only with the change |
-| `ok_with_remarks` | warnings, infos, unconfirmed findings, a refused file, or a question answered with `cannot_tell` |
+| `ok_with_remarks` | warnings, infos, unconfirmed findings, a refused file, a question answered with `cannot_tell`, or packages that were not compared |
 | `ok` | none of these |
 
 `no_result` is checked first. A failed review never looks like a clean one. Unconfirmed findings stand in their own part of the report, with the reason.
@@ -330,6 +336,7 @@ The other label is `tool result`: the evidence is the output of lint or a test. 
 | SCOPE, GATHER, SPLIT | the run stops, verdict `no_result` |
 | RULES, RELATE, MEASURE | the run goes on, the gap is in the package and in the report |
 | JUDGE | the other packages go on, verdict `no_result` |
+| JUDGE, comparing package | the findings stay, at best `ok_with_remarks`, a person decides |
 | PROBE | the finding stays, label `unverified` |
 | VERIFY, REPORT | the run stops, verdict `no_result` |
 

@@ -311,6 +311,9 @@ CC_REVIEWER="code-standards-reviewer"
 CC_REVIEW_MODEL=""
 # Limit per review in dollars, at most 20
 CC_REVIEW_BUDGET="2"
+# Size limit of a package in KB, 40 to 150, empty = 80. Larger files are not reviewed,
+# /cc-review names them and the value that is enough
+CC_REVIEW_PACKAGE_KB=""
 # Run lint and tests of the branch in throwaway copies: true|false
 # They run with your rights and network. Never where a production database is reachable
 CC_REVIEW_RUN_TOOLS="false"

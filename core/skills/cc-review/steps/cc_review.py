@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """The command of the skill /cc-review: review the current branch before the merge (#465).
 
-Usage: cc_review.py [--base REF] [--model ID] [--budget USD] [--run-tools] [--keep DIR] [--show]
+Usage: cc_review.py [--base REF] [--model ID] [--budget USD] [--package-kb N]
+                    [--run-tools] [--keep DIR] [--show]
 
-COSTS TOKENS: one call of the client "claude" per package, usually one. --show stops
+COSTS TOKENS: one call of the client "claude" per package, usually one, and one more that
+compares them when there are several. --show stops
 before the call. Nothing in the project changes, and nothing is written to GitHub:
 the command to record the result is printed for the user.
 
@@ -42,6 +44,7 @@ PROFILE = Path(__file__).resolve().parent / "profiles" / "cc-reviewer.json"
 SKILLS = Path(__file__).resolve().parents[2]
 # A change to these files changes the review itself
 OWN = re.compile(r"(^|/)cognitive-core\.conf$|(^|/)skills/(cc-review|project-board)/")
+PACKAGE_KB = (40, 150)        # rules and questions alone can take 20
 MAX_COMMENT = 60_000          # GitHub takes 65536 characters
 
 
@@ -49,6 +52,7 @@ class Options(NamedTuple):
     model: str
     budget: float
     run_tools: bool
+    package_kb: Optional[int]  # None: the profile decides
 
 
 # ---- What is reviewed ----
@@ -94,7 +98,18 @@ def options(settings: Json, args: argparse.Namespace) -> Options:
     tools = conf_value(settings, "CC_REVIEW_RUN_TOOLS") or "false"
     if tools not in ("true", "false"):
         raise StepError(f"CC_REVIEW_RUN_TOOLS: '{tools}' is not supported, use true or false")
-    return Options(model, budget, args.run_tools or tools == "true")
+    size = args.package_kb or conf_value(settings, "CC_REVIEW_PACKAGE_KB") or ""
+    if size and not (re.fullmatch(r"[1-9]\d{1,2}", size) and PACKAGE_KB[0] <= int(size) <= PACKAGE_KB[1]):
+        raise StepError(f"CC_REVIEW_PACKAGE_KB: '{size}' is not a whole number from {PACKAGE_KB[0]} to {PACKAGE_KB[1]}")
+    return Options(model, budget, args.run_tools or tools == "true", int(size) if size else None)
+
+
+def advice(too_large: List[Json], limit: int) -> str:
+    """What helps when files fit into no package."""
+    needed = max(-(-t["needs"] // 1000) for t in too_large)
+    if needed <= PACKAGE_KB[1]:
+        return f"The review cannot be complete. {needed} KB are enough: --package-kb {needed}, or CC_REVIEW_PACKAGE_KB (now {limit // 1000})"
+    return f"The review cannot be complete. {needed} KB would be needed, at most {PACKAGE_KB[1]} are possible: a person has to read them"
 
 
 # ---- What the result means for the merge ----
@@ -106,7 +121,9 @@ def decide(run: Run, report: Json, own: List[str]) -> Tuple[Optional[str], List[
     verified, gathered = run.read("verified"), run.read("material")
     reasons = [f"not shown to the AI: {show_path(w['path'])} ({w['reason']})" for w in gathered["withheld"]]
     reasons += too_long_lines(gathered) + undecided_tests(run.read("measure"))
-    reasons += [f"question {q['question']} has no answer" for q in verified["open_questions"]]
+    if verified["not_joined"]:
+        reasons.append(f"the packages were not compared with each other: {verified['not_joined']}")
+    reasons += dict.fromkeys(f"question {q['question']} has no answer" for q in verified["open_questions"])
     errors = sum(f["severity"] == "error" for f in verified["unconfirmed"])
     if errors:
         reasons.append(f"{errors} error(s) that a script could not confirm")
@@ -213,6 +230,9 @@ def review(args: argparse.Namespace, work: Path) -> int:
     if not args.base and main_branch(settings) != name:
         raise StepError(f"this branch changes the name of the main branch to '{name}': name the base with --base")
     chosen = options(settings, args)
+    if chosen.package_kb:
+        settings["limits"]["package_bytes"] = chosen.package_kb * 1000
+        run.save("run", settings)
     check_client(run, CLIENT)
     if not args.show and not shutil.which(CLIENT):
         raise StepError(f"client '{CLIENT}' is not installed")
@@ -223,7 +243,8 @@ def review(args: argparse.Namespace, work: Path) -> int:
     print(f"Reviewing {head[:12]}: {len(targets)} changed file(s) since {base} ({settings['base'][:12]}, {date})")
     print("Settings: " + {"base": f"{settings['conf']['file']} as in {base}", "folder": f"{settings['conf']['file']} (not in git)",
                           "defaults": f"defaults, {base} has no cognitive-core.conf"}[settings["conf"]["from"]]
-          + f"; model {chosen.model}, at most {chosen.budget:g} USD")
+          + f"; model {chosen.model}, at most {chosen.budget:g} USD, "
+          f"packages up to {run.limits['package_bytes'] // 1000} KB")
     if open_files:
         more = f" and {len(open_files) - 20} more" if len(open_files) > 20 else ""
         print(f"NOT reviewed, because not committed: {', '.join(show_path(p) for p in open_files[:20])}{more}")
@@ -231,6 +252,10 @@ def review(args: argparse.Namespace, work: Path) -> int:
         raise StepError("nothing to review")
     print("Lint and tests: " + ("run in copies of the project" if chosen.run_tools else "not run"), flush=True)
     fill(run, not chosen.run_tools)
+    too_large = run.read("split")["too_large"]
+    if too_large:
+        print(advice(too_large, run.limits["package_bytes"]))
+        print("The AI calls still cost tokens: they give findings for the other files, but no result for the merge.")
     if args.show:
         if keep:
             shutil.copytree(run.folder, keep)
@@ -272,6 +297,7 @@ def main() -> int:
     parser.add_argument("--base", help="branch or commit to compare with; default: the main branch in cognitive-core.conf")
     parser.add_argument("--model", help=f"full model id, default {MODEL}")
     parser.add_argument("--budget", help=f"limit in USD for the whole review, default {BUDGET}")
+    parser.add_argument("--package-kb", help=f"size limit of a package, {PACKAGE_KB[0]} to {PACKAGE_KB[1]}, default 80")
     parser.add_argument("--run-tools", action="store_true", help="run lint and tests of the branch, with your rights")
     parser.add_argument("--keep", type=Path, help="keep the working files, which contain code, in this new folder")
     parser.add_argument("--show", action="store_true", help="collect the material and call no AI")

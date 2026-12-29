@@ -11,8 +11,11 @@
     {"id": "Q7", "text": "Positives: what was done well?"},
     {"id": "Q8", "text": "Correctness: does it do what it says? Where does it do too much, where too little?"}
   ],
+  "join_questions": ["Q4", "Q8"],
   "limits": {
-    "package_bytes": 40000,
+    "package_bytes": 80000,
+    "overview_bytes": 6000,
+    "join_bytes": 150000,
     "rules_other_bytes": 6000,
     "block_lines": 150,
     "test_block_lines": 60,

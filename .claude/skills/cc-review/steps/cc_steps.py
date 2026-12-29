@@ -88,12 +88,18 @@ def fill(run: Run, without_tools: bool) -> None:
     result = run_step(run, "split")
     for package in result["packages"]:
         print(f"{package['id']}: {package['bytes']} bytes")
+    if len(result["packages"]) > 1:
+        print(f"P{len(result['packages']) + 1}: compares the packages, made from their answers")
     for name in ("scope", "rules", "material", "related", "measure"):
         data = run.read(name)
         if data["status"] != "OK":
             print(f"{data['step']}: {data['status']}, {show_path(data['reason'])}")
-    if result["left_out"]:
-        print(f"left out for size: {', '.join(result['left_out'])}")
+    files = [t["path"] for t in result["too_large"]]
+    links = [x for x in result["left_out"] if x not in files]
+    if links:
+        print(f"left out for size: {', '.join(links)}")
+    if files:
+        print(f"WARNING: the AI will not see these files, they are too large for a package: {', '.join(files)}")
 
 
 def ask_ai(args: argparse.Namespace) -> None:
