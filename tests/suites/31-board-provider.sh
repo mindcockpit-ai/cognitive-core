@@ -29,6 +29,7 @@ fail() { [ -n "${1:-}" ] && { echo "$1" >&2; exit 1; }; return 0; }
 case "$line" in
     "api graphql -f owner=acme -f repo=app -F n="*" -f query=query("*)
         fail "${STUB_FAIL_GQL:-}"; [ -n "${STUB_GQL_GARBAGE:-}" ] && { echo "<html>busy</html>"; exit 0; }
+        [ -n "${STUB_GQL_RAW+x}" ] && { printf '%s' "$STUB_GQL_RAW"; exit 0; }
         n="${8#n=}"; f="${STUB_FIX}/item-$n.json"
         if [ -f "$f" ]; then cat "$f"; else echo '{"data":{"repository":{"issueOrPullRequest":null}}}'; fi ;;
     "project field-list 9 --owner acme --format json --limit 100") fail "${STUB_FAIL_FIELDS:-}"; cat "${STUB_FIX}/${STUB_FIELDS:-fields.json}" ;;
@@ -37,7 +38,12 @@ case "$line" in
     "issue view "*" --repo acme/app --json state,assignees,comments,labels") cat "${STUB_FIX}/${STUB_ISSUE:-approve-ok.json}" ;;
     "api user --jq .login + \" \" + .type") fail "${STUB_FAIL_USER:-}"; echo "${STUB_USER-peter User}" ;;
     "issue view "*" --repo acme/app --json number,title,body,state,labels,assignees,url")
-        printf '{"number":%s,"body":"no criteria","url":"u","labels":[%s]}\n' "$3" "${STUB_VIEW_LABELS:-}" ;;
+        fail "${STUB_FAIL_ISSUE_VIEW:-}"
+        if [ -n "${STUB_VIEW_RAW+x}" ]; then printf '%s\n' "$STUB_VIEW_RAW"
+        else printf '{"number":%s,"body":"no criteria","url":"u","labels":[%s]}\n' "$3" "${STUB_VIEW_LABELS:-}"; fi ;;
+    "issue create --repo acme/app --title "*) echo "https://github.com/acme/app/issues/7" ;;
+    "issue view "*" --repo acme/app --json id --jq .id") echo "I_7" ;;
+    "api graphql -f query="*"addProjectV2ItemById"*) echo "ITEM_7" ;;
     "issue close "*" --repo acme/app --comment "*) fail "${STUB_FAIL_CLOSE:-}" ;;
     "issue edit "[0-9]*" --repo acme/app --add-label approved") fail "${STUB_FAIL_ADD_APPROVED:-}" ;;
     "issue comment "*" --repo acme/app --body "*) fail "${STUB_FAIL_COMMENT:-}" ;;
@@ -713,15 +719,310 @@ assert_eq "${S}cancel of an approved-labelled issue: allowed" "0" "$RC"
 conf
 }
 
+# ---- curl stub for jira.sh and youtrack.sh (#476) ----
+cat > "${STUB}/curl" << 'STUBEOF'
+#!/bin/bash
+# Answers only the calls the providers are expected to make; logs "METHOD URL DATA"
+method="" url="" data="" fmt="" outfile=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -s|-S|-sS) shift ;;
+        -X|--request) method="$2"; shift 2 ;;
+        -H|--header|--max-time|--connect-timeout) shift 2 ;;
+        -w|--write-out) fmt="$2"; shift 2 ;;
+        -o|--output) outfile="$2"; shift 2 ;;
+        -d|--data|--data-raw|--data-binary) data="$2"; method="${method:-POST}"; shift 2 ;;
+        http://*|https://*) url="$1"; shift ;;
+        *) echo "UNEXPECTED curl argument: $1" >> "${STUB_ALL}"; exit 99 ;;
+    esac
+done
+method="${method:-GET}"
+line="$method $url $data"
+printf '%s\n' "${line//$'\n'/\\n}" | tee -a "${STUB_ALL}" >> "${STUB_LOG}"
+
+reply() { # <http code> <body> [curl exit code]
+    if [ -n "$outfile" ]; then printf '%s' "$2" > "$outfile"; else printf '%s' "$2"; fi
+    [ -n "$fmt" ] && printf '%b' "${fmt//'%{http_code}'/$1}"
+    exit "${3:-0}"
+}
+fault() { # <status|view>: the injected failure of an issue read, if it applies to this one
+    echo x >> "${STUB_LOG}.reads"
+    case "${STUB_FAULT_ON:-all}" in
+        all) ;;
+        second) [ "$(grep -c x "${STUB_LOG}.reads")" -ge 2 ] || return 0 ;;
+        *) [ "${STUB_FAULT_ON}" = "$1" ] || return 0 ;;
+    esac
+    case "${STUB_FAULT:-}" in
+        "") return 0 ;;
+        503|401) reply "$STUB_FAULT" '{"errorMessages":["refused"]}' ;;
+        302) reply 302 '<html>moved</html>' ;;
+        exit7) reply 000 '' 7 ;;
+        000) reply 000 '' ;;
+        empty) reply 200 '' ;;
+        notjson) reply 200 '<html>busy</html>' ;;
+        list) reply 200 '[{"a":1}]' ;;
+        nokeys) reply 200 '{"errorMessages":["x"]}' ;;
+    esac
+}
+TR='{"transitions":[{"id":"11","to":{"name":"To Do"}},{"id":"31","to":{"name":"Done"}},{"id":"41","to":{"name":"Canceled"}},{"id":"51","to":{"name":"Abandoned"}}]}'
+J="https://jira.test/rest/api/3"
+Y="https://yt.test/api"
+case "$method $url" in
+    "GET $J/issue/X-"[0-9]"/transitions") reply 200 "${STUB_TRANSITIONS:-$TR}" ;;
+    "GET $J/issue/X-"[0-9]"?fields="*)
+        kind=status; case "$url" in *description*) kind=view ;; esac
+        fault "$kind"
+        reply 200 "{\"id\":\"1\",\"key\":\"X-7\",\"fields\":{\"status\":{\"name\":\"${STUB_STATE:-In Progress}\",\"statusCategory\":{\"name\":\"x\"}},\"assignee\":null,\"labels\":[${STUB_TAGS:-}],\"description\":${STUB_DESC:-null},\"comment\":{\"comments\":[${STUB_COMMENTS:-}]}}}" ;;
+    "POST $J/issue/X-"[0-9]"/comment") reply 201 '{"id":"9"}' ;;
+    "POST $J/issue/X-"[0-9]"/transitions"|"PUT $J/issue/X-"[0-9]|"PUT $J/issue/X-"[0-9]"/assignee") reply "${STUB_WRITE_CODE:-204}" '' ;;
+    "POST $J/issue") reply 201 '{"key":"X-9","id":"1"}' ;;
+    "GET $Y/issues/X-"[0-9]"?fields="*)
+        fault view
+        reply 200 "{\"idReadable\":\"X-7\",\"description\":${STUB_DESC:-null},\"tags\":[${STUB_TAGS:-}],\"customFields\":[{\"name\":\"State\",\"value\":{\"name\":\"${STUB_STATE:-In Progress}\"}},{\"name\":\"Assignee\",\"value\":null}]}" ;;
+    "POST $Y/issues/X-"[0-9]|"POST $Y/issues/X-"[0-9]"/comments"|"POST $Y/issues/X-"[0-9]"/tags?"*) reply "${STUB_WRITE_CODE:-200}" '{}' ;;
+    "POST $Y/issues?"*) reply 200 '{"idReadable":"X-9","id":"1"}' ;;
+    *) echo "UNEXPECTED: $line" >> "${STUB_ALL}"; exit 99 ;;
+esac
+STUBEOF
+chmod +x "${STUB}/curl"
+mkdir -p "${WORK}/cwd"
+mk_item 12 PROJ_1 "Weird Column"
+
+# run_prov <github|jira|youtrack> [VAR=value ...] -- <provider args>
+# Like run_pb; also sets WRITES (calls that change the backend). The cwd is not PROJECT_DIR.
+run_prov() {
+    local p="$1"; shift
+    local -a envs=()
+    while [ "$1" != "--" ]; do envs+=("$1"); shift; done
+    shift
+    : > "${WORK}/log"; rm -f "${WORK}/log.reads"
+    (cd "${WORK}/cwd" && env -i PATH="${STUB}:${PATH}" HOME="$WORK" TMPDIR="${TMPDIR:-/tmp}" \
+        STUB_LOG="${WORK}/log" STUB_ALL="${WORK}/all.log" STUB_FIX="$FIX" PROJECT_DIR="$PROJ" \
+        ${envs[@]+"${envs[@]}"} "$SHELL_UNDER_TEST" "${PB}/providers/${p}.sh" "$@") \
+        > "${WORK}/out" 2> "${WORK}/err" && RC=0 || RC=$?
+    OUT=$(cat "${WORK}/out")
+    ERR=$(cat "${WORK}/err")
+    CALLS=$(cat "${WORK}/log")
+    WRITES=$(grep -E '^(POST|PUT|PATCH|DELETE) |^issue (close|create|edit|comment|reopen) |^project item-edit |^label create |^api graphql .*mutation' "${WORK}/log" || true)
+}
+# pconf <provider> [extra conf lines]; sets N (an issue of that provider)
+pconf() {
+    case "$1" in
+        github) conf "${2:-}"; N=7 ;;
+        jira) printf 'CC_JIRA_URL="https://jira.test"\nCC_JIRA_PROJECT="X"\nCC_JIRA_TOKEN="t"\n%s\n' "${2:-}" > "${PROJ}/cognitive-core.conf"; N=X-7 ;;
+        youtrack) printf 'CC_YOUTRACK_URL="https://yt.test"\nCC_YOUTRACK_PROJECT="X"\nCC_YOUTRACK_TOKEN="t"\n%s\n' "${2:-}" > "${PROJ}/cognitive-core.conf"; N=X-7 ;;
+    esac
+}
+closed() { if [ -n "$WRITES" ]; then echo "${RC}|written"; else echo "${RC}|no write"; fi; }
+hint() { case "$ERR" in *"$1"*) echo yes ;; *) echo no ;; esac; }
+
+run_guard_cases() {
+local S="$1" p mode on m L cmd col name fault reads nested
+
+# ---- 1. A close that cannot check refuses (exit 2, nothing written) ----
+for p in jira youtrack; do
+    pconf "$p"
+    run_prov "$p" -- issue close "$N" --comment "done"
+    assert_eq "${S}${p}: readable open issue closes" "0|written" "$(closed)"
+    reads=$(grep -cE '^GET [^ ]*/issues?/X-7\?' <<< "$CALLS" || true)
+    if [ "$p" = jira ]; then on="all status view"; elif [ "$reads" -ge 2 ]; then on="all second"; else on="all"; fi
+    for m in $on; do
+        for mode in 503 401 302 exit7 000 empty notjson list nokeys; do
+            run_prov "$p" STUB_FAULT="$mode" STUB_FAULT_ON="$m" -- issue close "$N" --comment "done"
+            assert_eq "${S}${p}: close, ${m} read ${mode}: exit 2, no write" "2|no write" "$(closed)"
+        done
+    done
+done
+pconf github
+for fault in 'STUB_FAIL_GQL=HTTP 503' 'STUB_GQL_RAW=' 'STUB_GQL_RAW=<html>' 'STUB_GQL_RAW=[1]' \
+             'STUB_GQL_RAW={}' 'STUB_GQL_RAW={"data":null}' 'STUB_GQL_RAW={"data":{"repository":null}}' \
+             'STUB_GQL_RAW={"data":{"repository":{"issueOrPullRequest":{"projectItems":null}}}}' \
+             'STUB_GQL_RAW={"data":{"repository":{"issueOrPullRequest":{"projectItems":{"nodes":[null]}}}}}' \
+             'STUB_GQL_RAW={"data":{"repository":{"issueOrPullRequest":{"assignees":{"nodes":[]},"projectItems":{"nodes":[{"project":{"id":"PROJ_1"},"status":{"name":"To Be Tested"}}]}}}}}' \
+             'STUB_VIEW_RAW={"body":["- [ ] a"]}' 'STUB_VIEW_RAW={"body":"x","labels":"approved"}' \
+             'STUB_FAIL_ISSUE_VIEW=HTTP 503' 'STUB_VIEW_RAW=' 'STUB_VIEW_RAW=<html>' 'STUB_VIEW_RAW=[{"a":1}]' \
+             'STUB_VIEW_RAW={"message":"x"}'; do
+    run_prov github "$fault" -- issue close 7 --comment "done"
+    assert_eq "${S}github: close, ${fault}: exit 2, no write" "2|no write" "$(closed)"
+done
+
+# ---- 2. GitHub issue that is not on the board ----
+run_prov github -- issue close 8 --comment "done"
+assert_eq "${S}github, not on board: closes" "0|written" "$(closed)"
+assert_eq "${S}github, not on board: warns on stderr" "yes" "$(hint warning)"
+run_prov github STUB_VIEW_RAW='{"body":"- [x] a\n- [ ] b"}' -- issue close 8 --comment "done"
+assert_eq "${S}github, not on board, open box: refused" "1|no write" "$(closed)"
+run_prov github STUB_VIEW_LABELS='{"name":"approved"}' -- issue close 8 --comment "done"
+assert_eq "${S}github, not on board, approved label: refused" "1|no write" "$(closed)"
+for m in '{"body":""}' '{"body":null}'; do
+    run_prov github STUB_VIEW_RAW="$m" -- issue close 8 --comment "done"
+    assert_eq "${S}github, body ${m}: closes" "0|written" "$(closed)"
+done
+
+# ---- 3. Testing column without a status map, custom columns, gate off ----
+for c in 'jira|In Review|CC_JIRA_STATUS_MAP' 'youtrack|To Verify|CC_YOUTRACK_STATUS_MAP'; do
+    IFS='|' read -r p col name <<< "$c"
+    for m in '' 'CC_REQUIRE_HUMAN_APPROVAL="true"'; do
+        pconf "$p" "$m"
+        run_prov "$p" STUB_STATE="$col" -- issue close "$N" --comment "done"
+        assert_eq "${S}${p}, '${col}', no map ${m:-(gate unset)}: refused, points to approve" "1|no write|yes" "$(closed)|$(hint approve)"
+    done
+    pconf "$p" "${name}=\"todo=To Do|testing=QA|done=Done|canceled=Canceled\""
+    run_prov "$p" STUB_STATE="QA" -- issue close "$N" --comment "done"
+    assert_eq "${S}${p}, mapped testing name: refused" "1|no write|yes" "$(closed)|$(hint approve)"
+    run_prov "$p" STUB_STATE="$col" -- issue close "$N" --comment "done"
+    assert_eq "${S}${p}, map set, default name '${col}': closes" "0|written" "$(closed)"
+    pconf "$p"
+    run_prov "$p" STUB_STATE="Weird Column" -- issue close "$N" --comment "done"
+    assert_eq "${S}${p}, unknown column: closes with a warning" "0|written|yes" "$(closed)|$(hint warning)"
+    pconf "$p" 'CC_REQUIRE_HUMAN_APPROVAL="false"'
+    run_prov "$p" STUB_STATE="$col" -- issue close "$N" --comment "done"
+    assert_eq "${S}${p}, gate off, '${col}': closes" "0|written" "$(closed)"
+done
+pconf github
+run_prov github -- issue close 12 --comment "done"
+assert_eq "${S}github, unknown column: closes with a warning" "0|written|yes" "$(closed)|$(hint warning)"
+
+# ---- 4. Acceptance criteria in a Jira ADF description ----
+task() { printf '{"type":"taskItem","attrs":{"state":"%s"},"content":[{"type":"text","text":"a"}]}' "$1"; }
+adf() { printf '{"type":"doc","version":1,"content":[{"type":"taskList","content":[%s]}]}' "$1"; }
+pconf jira
+run_prov jira STUB_DESC="$(adf "$(task DONE),$(task TODO)")" -- issue close X-7 --comment "done"
+assert_eq "${S}jira ADF, one TODO: refused" "1|no write|yes" "$(closed)|$(hint '1 of 2 acceptance criteria unchecked')"
+# In a variable: bash 3.2 expands the braces inside the nested quotes
+nested="$(task DONE),{\"type\":\"taskList\",\"content\":[$(task TODO)]}"
+run_prov jira STUB_DESC="$(adf "$nested")" -- issue close X-7 --comment "done"
+assert_eq "${S}jira ADF, nested TODO: refused" "1|no write|yes" "$(closed)|$(hint '1 of 2 acceptance criteria unchecked')"
+run_prov jira STUB_DESC="$(adf "$(task DONE),$(task DONE)")" -- issue close X-7 --comment "done"
+assert_eq "${S}jira ADF, all DONE: closes" "0|written" "$(closed)"
+run_prov jira STUB_DESC=null -- issue close X-7 --comment "done"
+assert_eq "${S}jira, description null: closes" "0|written" "$(closed)"
+run_prov jira STUB_DESC='"- [ ] a\n- [x] b"' -- issue close X-7 --comment "done"
+assert_eq "${S}jira, plain string description with open box: refused" "1|no write|yes" "$(closed)|$(hint '1 of 2')"
+pconf youtrack
+run_prov youtrack STUB_DESC=null -- issue close X-7 --comment "done"
+assert_eq "${S}youtrack, description null: closes" "0|written" "$(closed)"
+
+# ---- 5. Cancellation goes to Canceled, never Done ----
+local moved
+pconf jira
+run_prov jira STUB_STATE="In Review" STUB_DESC='"- [ ] a"' -- issue close X-7 --comment "Canceled: x"
+moved=$(grep -E '^POST [^ ]*/transitions ' <<< "$CALLS" | grep -oE '"id": *"[0-9]+"' | grep -oE '[0-9]+' || true)
+assert_eq "${S}jira cancel (testing, open box): exit 0, only the Canceled transition" "0|41" "${RC}|${moved}"
+run_prov jira STUB_STATE="Canceled" STUB_TRANSITIONS='{"transitions":[{"id":"11","to":{"name":"To Do"}}]}' -- board move X-7 canceled
+assert_eq "${S}jira: move canceled after cancel is ok" "0|yes|" \
+    "${RC}|$(python3 -c 'import json,sys; print("yes" if json.loads(sys.argv[1])["ok"] is True else "no")' "$OUT" 2>/dev/null || echo "<not json>")|${WRITES}"
+pconf jira 'CC_JIRA_STATUS_MAP="testing=In Review|done=Done|canceled=Abandoned"'
+run_prov jira -- issue close X-7 --comment "Canceled: x"
+assert_eq "${S}jira cancel, mapped Canceled name" "0|51" \
+    "${RC}|$(grep -E '^POST [^ ]*/transitions ' <<< "$CALLS" | grep -oE '"id": *"[0-9]+"' | grep -oE '[0-9]+' || true)"
+pconf youtrack
+run_prov youtrack STUB_STATE="To Verify" STUB_DESC='"- [ ] a"' STUB_TAGS='{"name":"approved"}' -- issue close X-7 --comment "Canceled: x"
+assert_eq "${S}youtrack cancel: State Canceled, never Done" "0|yes|no" \
+    "${RC}|$(grep -qE '^POST .*"name": *"Canceled"' <<< "$CALLS" && echo yes || echo no)|$(grep -qE '^POST .*"name": *"Done"' <<< "$CALLS" && echo yes || echo no)"
+run_prov youtrack STUB_STATE="Canceled" -- board move X-7 canceled
+assert_eq "${S}youtrack: move canceled after cancel is ok" "0" "$RC"
+pconf github
+run_prov github STUB_VIEW_RAW='{"body":"- [ ] a"}' -- issue close 9 --comment "Canceled: x"
+assert_eq "${S}github cancel from testing: not planned, unchanged" "0|issue close 9 --repo acme/app --comment Canceled: x --reason not planned" "${RC}|${WRITES}"
+pconf jira
+run_prov jira -- board status X-7
+assert_eq "${S}jira status, unassigned" "0|Unassigned" "${RC}|$(json_get "$OUT" assignee)"
+
+# A cancellation that cannot be done leaves nothing behind, no comment either
+pconf jira
+run_prov jira STUB_TRANSITIONS='{"transitions":[{"id":"31","to":{"name":"Done"}}]}' -- issue close X-7 --comment "Canceled: x"
+assert_eq "${S}jira cancel, no way to Canceled: refused, names the setting" "1|no write|yes" "$(closed)|$(hint CC_JIRA_STATUS_MAP)"
+for m in '<html>' '[]' '{"transitions":[{"id":"1"}]}'; do
+    run_prov jira STUB_TRANSITIONS="$m" -- issue close X-7 --comment "done"
+    assert_eq "${S}jira close, transitions ${m}: exit 2, no write" "2|no write" "$(closed)"
+done
+pconf youtrack
+run_prov youtrack STUB_WRITE_CODE=400 -- issue close X-7 --comment "Canceled: x"
+assert_eq "${S}youtrack cancel, state refused: exit 1, no comment, names the setting" "1|no|yes" \
+    "${RC}|$(grep -q '/comments' <<< "$CALLS" && echo yes || echo no)|$(hint CC_YOUTRACK_STATUS_MAP)"
+run_prov youtrack STUB_WRITE_CODE=503 -- issue close X-7 --comment "done"
+assert_eq "${S}youtrack close, server error on the write: exit 2" "2" "$RC"
+
+# The guard and board approve agree on what the test column is
+pconf jira
+run_prov jira STUB_STATE="in review" STUB_COMMENTS='{"id":"1"}' -- board approve X-7
+assert_eq "${S}jira approve: column in other upper or lower case" "0|written" "$(closed)"
+run_prov jira STUB_FAULT=notjson -- board approve X-7
+assert_eq "${S}jira approve, unreadable: exit 2, no write" "2|no write" "$(closed)"
+pconf jira 'CC_JIRA_STATUS_MAP="progress=Aktiv|testing=Aktiv|done=Fertig"'
+run_prov jira STUB_STATE="Aktiv" -- issue close X-7 --comment "done"
+assert_eq "${S}jira, one column for progress and testing: refused" "1|no write|yes" "$(closed)|$(hint approve)"
+run_prov jira -- board move X-7 Fertig
+assert_eq "${S}jira, gate on, move to Done by its own name: refused" "1|no write|yes" "$(closed)|$(hint 'board approve')"
+pconf jira
+run_prov jira STUB_WRITE_CODE=503 -- issue assign X-7 ann
+assert_eq "${S}jira assign, server error: exit 2, one try" "2|1" "${RC}|$(grep -c '^PUT' <<< "$CALLS" || true)"
+
+# ---- 6. The approved label is set by board approve only ----
+for p in github jira youtrack; do
+    pconf "$p"
+    for L in approved Approved "bug, approved" '"approved"' 'bug,APPROVED ,x'; do
+        run_prov "$p" -- issue label "$N" --add "$L"
+        assert_eq "${S}${p}: label --add ${L}: refused" "1|no write|yes" "$(closed)|$(hint 'board approve')"
+        run_prov "$p" -- issue create "T" --labels "$L"
+        assert_eq "${S}${p}: create --labels ${L}: refused" "1|no write|yes" "$(closed)|$(hint 'board approve')"
+    done
+    run_prov "$p" -- issue create "T" --labels bug --labels approved
+    assert_eq "${S}${p}: create, approved in a second --labels: refused" "1|no write|yes" "$(closed)|$(hint 'board approve')"
+    for L in approved-design not-approved bug; do
+        run_prov "$p" -- issue label "$N" --add "$L"
+        assert_eq "${S}${p}: label --add ${L}: not refused by this rule" "no" "$(hint 'board approve')"
+        [ "$p" = github ] && assert_eq "${S}${p}: label --add ${L}: added" "0|written" "$(closed)"
+        run_prov "$p" -- issue create "T" --labels "$L"
+        assert_eq "${S}${p}: create --labels ${L}: created" "0|written|no" "$(closed)|$(hint 'board approve')"
+    done
+    run_prov "$p" -- issue create "the approved plan" --body "approved by the team" --labels bug
+    assert_eq "${S}${p}: 'approved' in title and body: created" "0|written|no" "$(closed)|$(hint 'board approve')"
+    run_prov "$p" -- issue label "$N" --remove approved
+    assert_eq "${S}${p}: label --remove approved: not refused by this rule" "no" "$(hint 'board approve')"
+    [ "$p" = github ] && assert_eq "${S}${p}: label --remove approved: removed" "0|written" "$(closed)"
+    pconf "$p" 'CC_REQUIRE_HUMAN_APPROVAL="false"'
+    run_prov "$p" -- issue label "$N" --add approved
+    assert_eq "${S}${p}: gate off, label --add approved: not refused" "no" "$(hint 'board approve')"
+    run_prov "$p" -- issue create "T" --labels approved
+    assert_eq "${S}${p}: gate off, create --labels approved: created" "0|written" "$(closed)"
+done
+
+# ---- 7. --force closes and is logged ----
+local log other="${WORK}/proj-cc"
+mkdir -p "${other}/.cognitive-core"
+for p in github jira youtrack; do
+    for m in .claude .cognitive-core; do
+        rm -rf "${PROJ}/.claude/cognitive-core" "${other}/.claude" "${other}/.cognitive-core/cognitive-core"
+        pconf "$p"
+        if [ "$m" = .claude ]; then
+            mkdir -p "${PROJ}/.claude"; log="${PROJ}/.claude/cognitive-core/security.log"; name="$PROJ"
+        else
+            cp "${PROJ}/cognitive-core.conf" "${other}/cognitive-core.conf"
+            log="${other}/.cognitive-core/cognitive-core/security.log"; name="$other"
+        fi
+        run_prov "$p" PROJECT_DIR="$name" STUB_FAIL_GQL="HTTP 503" STUB_FAIL_ISSUE_VIEW="HTTP 503" STUB_FAULT=503 -- issue close "$N" --comment "done" --force
+        assert_eq "${S}${p}: --force closes although reads fail" "0|written" "$(closed)"
+        assert_eq "${S}${p}: --force, one log line in ${m}/" "1" "$(grep -c "closure-guard-force.*${N}" "$log" 2>/dev/null || true)"
+    done
+    assert_eq "${S}${p}: --force with only .cognitive-core/ creates no .claude/" "no" "$([ -e "${other}/.claude" ] && echo yes || echo no)"
+done
+rm -rf "${PROJ}/.claude/cognitive-core"
+conf
+}
+
 SHELL_UNDER_TEST="$BASH"
 run_cases ""
 run_check_cases ""
 run_approve_cases ""
+run_guard_cases ""
 if [ -x /bin/bash ] && [ "$(/bin/bash -c 'echo ${BASH_VERSINFO[0]}')" = "3" ]; then
     SHELL_UNDER_TEST=/bin/bash
     run_cases "bash 3.2: "
     run_check_cases "bash 3.2: "
     run_approve_cases "bash 3.2: "
+    run_guard_cases "bash 3.2: "
 else
     _skip "bash 3.2 not available (/bin/bash is not 3.x)"
 fi
@@ -812,6 +1113,6 @@ disc 'CC_PROJECT_BOARD_PROVIDER="github"' plain > "${WORK}/disc.out"; out=$(cat 
 assert_eq "discovery, provider not executable: exit 1" "1" "$DISC_RC"
 assert_contains "discovery, provider not executable: error" "$out" "ERROR: project-board provider missing"
 
-assert_eq "no unexpected gh call in any case" "0" "$(grep -c '^UNEXPECTED' "${WORK}/all.log" || true)"
+assert_eq "no unexpected gh or curl call in any case" "0" "$(grep -c '^UNEXPECTED' "${WORK}/all.log" || true)"
 
 suite_end

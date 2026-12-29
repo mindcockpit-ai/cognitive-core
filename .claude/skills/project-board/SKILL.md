@@ -64,7 +64,7 @@ $PB_SCRIPT provider check                 # live config check (GitHub); exit 3 =
 
 `board move` takes a status key and resolves the option ID itself (see "Status Option IDs").
 
-**Exit codes**: `0` ok; `1` usage error, not found, or refused (e.g. by the closure guard); `2` backend failure (rate limit, auth, network).
+**Exit codes**: `0` ok; `1` usage error, not found, or refused (e.g. by the closure guard); `2` backend failure (rate limit, auth, network) or an answer that cannot be read. `issue close` never closes an issue it could not check.
 
 **HARD RULE**: If the provider script is missing, or a call exits `2`, STOP and report the error with the backend's message verbatim. Never fall back to raw `gh` API or project commands, `curl`, or hand-written GraphQL.
 
@@ -81,7 +81,7 @@ Provider output is JSON for consistent parsing, except `branch list` and GitHub'
 | `issue label`, `board blocked/unblock` | Yes | Not supported | Not supported |
 | `board list` | Yes | Not supported | Not supported |
 | `board add` | Adds to the project | No-op (automatic) | No-op (automatic) |
-| `issue close` | Closes; the board workflow moves the item | Transitions to Done | Sets State to Done |
+| `issue close` | Closes; the board workflow moves the item | Transitions to Done, a cancellation to Canceled | Sets State to Done, a cancellation to Canceled |
 | `board approve` | Label + close; the board workflow moves to Done | Label + comment + transition to Done | Tag + comment + State Done |
 | `sprint list/assign` | Needs `CC_SPRINT_FIELD_ID` to assign | Needs `CC_JIRA_BOARD_ID` | Needs `CC_YOUTRACK_AGILE_ID` |
 | `branch create/list` | Branch linked to the issue | Local git branch only; `--base` ignored (uses `CC_BRANCH_BASE`) | Local git branch only; `--base` ignored (uses `CC_BRANCH_BASE`) |
@@ -491,7 +491,7 @@ If no `--plan` flag but `CC_ISSUE_ATTACH_PLAN=true`, check for an active plan fi
 With several numbers, run the steps once per issue.
 
 1. Check for acceptance criteria — if present, verify all are PASS before proceeding
-2. Close the issue (the provider's closure guard runs first and exits `1` if it refuses). With the gate on (`CC_REQUIRE_HUMAN_APPROVAL` not `false`), closing an issue in To Be Tested is refused and points to `/project-board approve <N>`; relay that.
+2. Close the issue (the provider's closure guard runs first and exits `1` if it refuses). With the gate on (`CC_REQUIRE_HUMAN_APPROVAL` not `false`), closing an issue in To Be Tested is refused and points to `/project-board approve <N>`; relay that. Never add `--force` on your own: it skips every check, the hook asks the user and the use is written to the security log.
 3. With the gate off, check the status; if the issue is not in Done, move it there yourself (covers repos without the board workflow; on Jira/YouTrack the close already transitions to Done):
 ```bash
 $PB_SCRIPT issue close <N> --comment "<comment>" || exit
@@ -526,7 +526,7 @@ $PB_SCRIPT issue close <N> --comment "Canceled: <reason>" &&   # "Canceled: " cl
 $PB_SCRIPT board move <N> canceled
 ```
 
-The explicit `board move <N> canceled` is a deliberate backstop: on GitHub the board workflow also moves not-planned closes to Canceled, and on Jira/YouTrack the close transitions to Done first.
+The explicit `board move <N> canceled` is a deliberate backstop: on GitHub the board workflow also moves not-planned closes to Canceled, and on Jira/YouTrack the close already ends in Canceled, so the move changes nothing.
 
 ### `assign`
 
@@ -834,7 +834,7 @@ Human approval gate. Moves an issue from "To Be Tested" to "Done" after reviewin
 3. The approver is the gh account `board approve` runs under; bot accounts are refused. The close comment records "Approved by @<login>"
 4. **SOX guard** (when `CC_REQUIRE_DIFFERENT_APPROVER="true"`): the approver must differ from the assignees and from the author of the latest verification comment
 5. **Dual approval** (when `CC_REQUIRED_APPROVERS="2"`): manual — the first approval is only a comment, see the flow
-6. **Confirmation**: the `validate-bash` hook asks the user before every `board approve` and before adding the `approved` label by hand (Claude Code permission prompt). The agent never approves on its own: closing the issue directly with an "Approved by @" comment is blocked, and `issue close` refuses an issue that already carries the `approved` label.
+6. **Confirmation**: the `validate-bash` hook asks the user before every `board approve`, before adding the `approved` label by hand, and before the other ways past the guard: `issue close --force`, `board move <N> done` and a direct close with a cancellation comment (Claude Code permission prompt). For every AI client, also without hooks, the provider refuses the `approved` label in `issue label` and `issue create`. The agent never approves on its own: closing the issue directly with an "Approved by @" comment is blocked, and `issue close` refuses an issue that already carries the `approved` label.
    Limit: agent and user share one machine and GitHub account, so the prompt raises the bar but is not an identity boundary (a command built from variables is not recognised; headless or bypass modes may answer prompts automatically). A separate agent identity is tracked in [#382](https://github.com/mindcockpit-ai/cognitive-core/issues/382).
 
 **Flow**:

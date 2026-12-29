@@ -81,18 +81,22 @@ fragment item on ProjectV2Item {
     local rc=0
     _CC_PROJECT_ID="$CC_PROJECT_ID" python3 -c '
 import json, os, sys
+# Exit 1 = read completely, no item on this board. Anything unexpected is exit 3, never "not on the board"
+found = None
 try:
-    node = (json.load(sys.stdin).get("data") or {}).get("repository", {}).get("issueOrPullRequest") or {}
-except (ValueError, AttributeError):
+    node = json.load(sys.stdin)["data"]["repository"]["issueOrPullRequest"]
+    for item in node["projectItems"]["nodes"] if node is not None else []:
+        if item["project"]["id"] == os.environ["_CC_PROJECT_ID"]:
+            status = item.get("status") or {}
+            found = json.dumps({"id": item["id"], "status": status.get("name", ""), "option_id": status.get("optionId", ""),
+                                "sprint": (item.get("sprint") or {}).get("title", ""),
+                                "assignees": [a["login"] for a in node["assignees"]["nodes"]]})
+            break
+except Exception:
     sys.exit(3)
-for item in node.get("projectItems", {}).get("nodes", []):
-    if (item.get("project") or {}).get("id") == os.environ["_CC_PROJECT_ID"]:
-        status = item.get("status") or {}
-        json.dump({"id": item["id"], "status": status.get("name", ""), "option_id": status.get("optionId", ""),
-                   "sprint": (item.get("sprint") or {}).get("title", ""),
-                   "assignees": [a["login"] for a in node.get("assignees", {}).get("nodes", [])]}, sys.stdout)
-        sys.exit(0)
-sys.exit(1)
+if found is None:
+    sys.exit(1)
+sys.stdout.write(found)
 ' <<< "$data" || rc=$?
     [[ $rc -eq 3 ]] && _pb_fail "gh api graphql returned an unexpected answer for #$number"
     return "$rc"

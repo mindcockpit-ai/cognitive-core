@@ -70,6 +70,31 @@ _pb_success() {
     echo "{\"ok\":true,\"message\":\"$(_pb_json_escape "$1")\"}"
 }
 
+# ---- HTTP (Jira, YouTrack) ----
+# Prints the body of a 2xx answer. Returns 2 when the backend failed (network, auth, rate limit,
+# server error, redirect to a login page), 1 when it refused the request (400, 404, 409, ...).
+# Usage: _pb_http NAME curl-args...
+_pb_http() {
+    local name="$1" response http_code body rc=0
+    shift
+    response=$(curl -s -w "\n%{http_code}" "$@") || rc=$?
+    if [[ $rc -ne 0 ]]; then
+        _pb_error "$name is not reachable (curl exit $rc)"
+        return 2
+    fi
+    http_code=$(echo "$response" | tail -1)
+    body=$(echo "$response" | sed '$d')
+    case "$http_code" in
+        2[0-9][0-9]) echo "$body"; return 0 ;;
+    esac
+    _pb_error "$name API error (${http_code:-no answer}): $body"
+    case "$http_code" in
+        401|403|407|408|429) return 2 ;;
+        4[0-9][0-9]) return 1 ;;
+    esac
+    return 2
+}
+
 # ---- Status Key Mapping ----
 # Canonical status keys used across all providers.
 # Each provider maps these to its own status IDs/transitions.
@@ -137,14 +162,18 @@ _pb_canonical_status() {
     native_lower=$(echo "$native" | tr '[:upper:]' '[:lower:]')
 
     # Try provider-specific status map (covers custom Jira/YouTrack names)
-    local parts=()
-    [[ -n "${CC_JIRA_STATUS_MAP:-}" ]]    && parts+=("$CC_JIRA_STATUS_MAP")
-    [[ -n "${CC_YOUTRACK_STATUS_MAP:-}" ]] && parts+=("$CC_YOUTRACK_STATUS_MAP")
-    [[ -n "${CC_GITHUB_STATUS_MAP:-}" ]]  && parts+=("$CC_GITHUB_STATUS_MAP")
-    local map
-    map=$(IFS='|'; echo "${parts[*]:-}")
+    local parts=() map
+    if declare -F _pb_status_map >/dev/null 2>&1; then
+        # The provider's own map, including its default column names (#476)
+        map=$(_pb_status_map)
+    else
+        [[ -n "${CC_JIRA_STATUS_MAP:-}" ]]    && parts+=("$CC_JIRA_STATUS_MAP")
+        [[ -n "${CC_YOUTRACK_STATUS_MAP:-}" ]] && parts+=("$CC_YOUTRACK_STATUS_MAP")
+        [[ -n "${CC_GITHUB_STATUS_MAP:-}" ]]  && parts+=("$CC_GITHUB_STATUS_MAP")
+        map=$(IFS='|'; echo "${parts[*]:-}")
+    fi
     if [[ -n "$map" ]]; then
-        local pair
+        local pair first=""
         IFS='|' read -ra pairs <<< "$map"
         for pair in "${pairs[@]}"; do
             local k="${pair%%=*}"
@@ -152,10 +181,15 @@ _pb_canonical_status() {
             local v_lower
             v_lower=$(echo "$v" | tr '[:upper:]' '[:lower:]')
             if [[ "$v_lower" == "$native_lower" ]]; then
-                echo "$k"
-                return 0
+                [[ -n "$first" ]] || first="$k"
+                # One column for two keys: the approval check must not get lost
+                [[ "$k" == "testing" ]] && first="testing"
             fi
         done
+        if [[ -n "$first" ]]; then
+            echo "$first"
+            return 0
+        fi
     fi
 
     # Fall back to display name table
@@ -177,18 +211,45 @@ _pb_canonical_status() {
 # ---- Closure Guard ----
 # Deterministic pre-check for pb_issue_close. Invoked by the router before
 # dispatching to the provider's close function. Ensures:
+#   0. Status and issue can be read; an unreadable answer never counts as "nothing open" (#476)
 #   1. Terminal states (Done/Canceled) cannot be re-closed
 #   2. Approval gate enforced when CC_REQUIRE_HUMAN_APPROVAL=true
-#   3. Acceptance criteria (checkboxes) are all checked before closure
-# Exemptions: --force flag, "Canceled:" comment prefix
+#   3. Acceptance criteria (checkboxes, Jira task items) are all checked before closure
+# Exemptions: --force flag (logged), "Canceled:" comment prefix (still needs a readable status)
+
+# Usage: _pb_read COMMAND [ARGS...] -> output in _PB_OUT, the error message in _PB_ERR
+_pb_read() {
+    local err rc=0
+    err=$(mktemp)
+    _PB_OUT=$("$@" 2>"$err") || rc=$?
+    # The message of the last {"error": "..."} line, else the last line
+    _PB_ERR=$(sed -n '$p' "$err" | sed -e 's/^{"error": "//' -e 's/"}$//' | cut -c1-300)
+    rm -f "$err"
+    return "$rc"
+}
+
+# One line per event in the security log of the install, next to the hooks' entries
+# Usage: _pb_security_log EVENT DETAIL
+_pb_security_log() {
+    local root="${PROJECT_DIR:-.}" dir=".claude"
+    [[ ! -d "$root/.claude" && -d "$root/.cognitive-core" ]] && dir=".cognitive-core"
+    dir="$root/$dir/cognitive-core"
+    { mkdir -p "$dir" && printf '%s [WARN] %s: %s\n' "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$1" \
+        "$(printf '%s' "$2" | tr '\n\r' '  ')" >> "$dir/security.log"; } 2>/dev/null \
+        || echo '{"warning":"The security log could not be written"}' >&2
+}
+
+_pb_warn() {
+    echo "{\"warning\":\"$(_pb_json_escape "$1")\"}" >&2
+}
 
 _pb_closure_guard() {
-    local number="$1"
+    local number="${1:?Issue number required}"
     shift
     local comment="" force="false"
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --comment) comment="$2"; shift 2 ;;
+            --comment) comment="${2:-}"; shift; [[ $# -gt 0 ]] && shift ;;
             --force)   force="true"; shift ;;
             *)         shift ;;
         esac
@@ -202,29 +263,25 @@ _pb_closure_guard() {
 
     # Force flag: bypass all guards (audit logged)
     if [[ "$force" == "true" ]]; then
-        if declare -f _cc_security_log >/dev/null 2>&1; then
-            _cc_security_log "WARN" "closure-guard-force" "Issue #$number force-closed by override"
-        fi
-        echo '{"warning":"Closure guard bypassed with --force"}' >&2
+        _pb_security_log "closure-guard-force" "Issue #$number: close with --force, no checks. Comment: ${comment:-none}"
+        _pb_warn "Closure guard bypassed with --force"
         return 0
     fi
 
-    # Guard 1: Check board status (terminal states blocked)
-    local status_json current_status status_rc=0
-    status_json=$(pb_board_status "$number" 2>/dev/null) || status_rc=$?
-    # Exit 2 = backend failure: the status is unknown, so fail closed
-    [[ $status_rc -eq 2 ]] && _pb_fail "Cannot close #$number - board status unavailable (backend failure); retry later"
-    current_status=$(echo "$status_json" | _CC_FIELD="status" python3 -c "
-import json, sys, os
-try:
-    data = json.load(sys.stdin)
-    print(data.get(os.environ['_CC_FIELD'], 'Unknown'))
-except Exception:
-    print('Unknown')
-" 2>/dev/null || echo "Unknown")
-
-    local canonical_status
-    canonical_status=$(_pb_canonical_status "$current_status")
+    # Guard 0/1: board status. Fail closed: only "not on the board" (GitHub) goes on without one
+    local current_status="" canonical_status=""
+    if _pb_read pb_board_status "$number"; then
+        current_status=$(python3 -c '
+import json, sys
+status = json.load(sys.stdin)["status"]
+sys.exit(1) if not isinstance(status, str) or not status else print(status)
+' <<< "$_PB_OUT" 2>/dev/null) || _pb_fail "Cannot close #$number - the board status is unreadable; retry later"
+        canonical_status=$(_pb_canonical_status "$current_status")
+    elif [[ $? -eq 1 && "$_PB_ERR" == *"not found on board"* ]]; then
+        _pb_warn "Issue #$number is not on the board; the approval check does not apply"
+    else
+        _pb_fail "Cannot close #$number - board status unavailable (backend failure); retry later${_PB_ERR:+: $_PB_ERR}"
+    fi
 
     if [[ "$canonical_status" == "done" ]]; then
         _pb_die "Cannot close #$number - already Done ($current_status)"
@@ -232,57 +289,114 @@ except Exception:
     if [[ "$canonical_status" == "canceled" ]]; then
         _pb_die "Cannot close #$number - already Canceled ($current_status)"
     fi
+    [[ "$is_cancel" == "true" ]] && return 0
 
     # Guard 2: Approval gate - only enforced for "testing" (To Be Tested) status.
     # Issues in other statuses (todo, progress, backlog) can be closed without approval.
     # This is intentional: only code-complete items need human verification.
-    # Skip for cancel path.
-    if [[ "$is_cancel" == "false" ]]; then
-        local approval_required="${CC_REQUIRE_HUMAN_APPROVAL:-true}"
-        if [[ "$approval_required" == "true" && "$canonical_status" == "testing" ]]; then
+    if [[ "${CC_REQUIRE_HUMAN_APPROVAL:-true}" == "true" && -n "$current_status" ]]; then
+        if [[ "$canonical_status" == "testing" ]]; then
             _pb_die "Cannot close #$number - status is '$current_status' and CC_REQUIRE_HUMAN_APPROVAL=true. Use /project-board approve $number instead"
+        elif ! _pb_valid_status_key "$canonical_status"; then
+            _pb_warn "Column '$current_status' is not in the status map; if it is the test column, map it, otherwise the approval check does not apply"
         fi
     fi
 
-    # Guard 3: Acceptance criteria check (skip for cancel path)
-    if [[ "$is_cancel" == "false" ]]; then
-        local issue_json unchecked
-        issue_json=$(pb_issue_view "$number" 2>/dev/null) || true
-        # An issue carrying the approved label is closed by board approve only (#364)
-        if [[ -n "$issue_json" ]] && python3 -c '
-import json, sys
-d = json.load(sys.stdin)
+    # Guard 3: approved label and acceptance criteria
+    _pb_read pb_issue_view "$number" \
+        || _pb_fail "Cannot close #$number - the issue is unreadable (backend failure); retry later${_PB_ERR:+: $_PB_ERR}"
+    local facts approved="" unchecked="" total=""
+    facts=$(python3 -c '
+import json, re, sys
+issue = json.load(sys.stdin)
+if not isinstance(issue, dict) or not any(k in issue for k in ("body", "description", "fields", "idReadable")):
+    sys.exit(1)
+fields = issue.get("fields", {})
+if not isinstance(fields, dict) or ("fields" in issue and not fields):
+    sys.exit(1)
 # GitHub: labels; YouTrack: tags; Jira: fields.labels (strings)
-labels = d.get("labels") or d.get("tags") or (d.get("fields") or {}).get("labels") or []
+labels = issue.get("labels") or issue.get("tags") or fields.get("labels") or []
+if not isinstance(labels, list):
+    sys.exit(1)
 names = [(l.get("name") if isinstance(l, dict) else l) or "" for l in labels]
-sys.exit(0 if any(n.lower() == "approved" for n in names) else 1)
-' <<< "$issue_json" 2>/dev/null; then
-            _pb_die "Cannot close #$number - it carries the approved label; use board approve $number (from To Be Tested)"
-        fi
-        if [[ -n "$issue_json" ]]; then
-            unchecked=$(echo "$issue_json" | python3 -c "
-import json, sys, re
-data = json.load(sys.stdin)
-body = data.get('body', '') or data.get('description', '') or ''
-if isinstance(body, dict):
-    body = json.dumps(body)
-total = len(re.findall(r'-\s*\[[ xX]\]', body))
-checked = len(re.findall(r'-\s*\[[xX]\]', body))
-unchecked = total - checked
-if total > 0 and unchecked > 0:
-    print(f'{unchecked} of {total} acceptance criteria unchecked')
-" 2>/dev/null || echo "")
-            if [[ -n "$unchecked" ]]; then
-                _pb_die "Cannot close #$number - $unchecked"
-            fi
-        fi
+
+# GitHub: body; YouTrack: description; Jira: fields.description (Atlassian document or text)
+boxes = []
+def walk(node):
+    if isinstance(node, list):
+        for child in node:
+            walk(child)
+    elif isinstance(node, dict):
+        if node.get("type") in ("taskItem", "blockTaskItem"):
+            boxes.append((node.get("attrs") or {}).get("state") == "DONE")
+        elif node.get("type") == "text":
+            read(node.get("text") or "")
+        walk(node.get("content") or [])
+def read(text):
+    boxes.extend(mark != " " for mark in re.findall(r"-\s*\[([ xX])\]", text))
+for source in (issue.get("body"), issue.get("description"), fields.get("description")):
+    if not isinstance(source, (str, dict, type(None))):
+        sys.exit(1)
+    read(source) if isinstance(source, str) else walk(source)
+print("yes" if any(n.lower() == "approved" for n in names) else "no", boxes.count(False), len(boxes))
+' <<< "$_PB_OUT" 2>/dev/null) || _pb_fail "Cannot close #$number - the issue is unreadable (unexpected answer); retry later"
+    read -r approved unchecked total <<< "$facts"
+
+    # An issue carrying the approved label is closed by board approve only (#364)
+    if [[ "$approved" != "no" ]]; then
+        _pb_die "Cannot close #$number - it carries the approved label; use board approve $number (from To Be Tested)"
+    fi
+    if [[ "$unchecked" != "0" ]]; then
+        _pb_die "Cannot close #$number - $unchecked of $total acceptance criteria unchecked"
     fi
 
     return 0
 }
 
+# ---- Approved Label ----
+# The label is the approval signal for the board workflow: only board approve sets it (#476).
+# Refused here, so that it holds for every provider and every AI client.
+# Usage: _pb_refuse_approved_label "label,label,..."
+_pb_refuse_approved_label() {
+    [[ "${CC_REQUIRE_HUMAN_APPROVAL:-true}" == "true" ]] || return 0
+    local label
+    while IFS= read -r label; do
+        if [[ "$label" == "approved" ]]; then
+            _pb_die "The label 'approved' is set by board approve only (CC_REQUIRE_HUMAN_APPROVAL=true)"
+        fi
+    done <<< "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr ',' '\n' | tr -d "\"'\\\\" \
+        | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+}
+
+# Jira and YouTrack also take the project's own column names. The hook knows only the key "done",
+# so with the gate on that is the one way to name this column.
+# Usage: _pb_check_move NUMBER STATUS
+_pb_check_move() {
+    [[ "${CC_REQUIRE_HUMAN_APPROVAL:-true}" == "true" && -n "${2:-}" && "$2" != "done" ]] || return 0
+    [[ "$(_pb_canonical_status "$2")" == "done" ]] || return 0
+    _pb_die "Use the status key 'done' instead of '$2', or board approve ${1:-}"
+}
+
+# Usage: _pb_check_create_labels TITLE [--labels L] [--body B] [--assignee U]
+_pb_check_create_labels() {
+    shift || return 0
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --labels) _pb_refuse_approved_label "${2:-}"; shift ;;
+            --body|--assignee) shift ;;
+        esac
+        [[ $# -gt 0 ]] && shift
+    done
+    return 0
+}
+
 # ---- Provider Interface ----
 # Each provider MUST implement these functions:
+#
+# Jira and YouTrack also define _pb_status_map (their column names with defaults).
+#
+# Exit codes: 2 for a backend that cannot be read (network, auth, broken answer), 1 for the rest.
+# pb_board_status exits 1 with "not found on board" when the issue exists but has no board item.
 #
 # Required:
 #   pb_issue_list [--priority P] [--area A] [--state S]
@@ -399,7 +513,7 @@ _pb_route() {
         issue)
             case "$cmd" in
                 list)    pb_issue_list "$@" ;;
-                create)  pb_issue_create "$@" ;;
+                create)  _pb_check_create_labels "$@"; pb_issue_create "$@" ;;
                 close)   _pb_closure_guard "$@" && pb_issue_close "$@" ;;
                 reopen)  pb_issue_reopen "$@" ;;
                 view)    pb_issue_view "$@" ;;
@@ -408,7 +522,8 @@ _pb_route() {
                 edit)    pb_issue_edit "$@" ;;
                 label)
                     case "${2:-}" in
-                        --add)    pb_board_label_add "${1:?Issue number required}" "${3:?Label required}" ;;
+                        --add)    _pb_refuse_approved_label "${3:-}"
+                                  pb_board_label_add "${1:?Issue number required}" "${3:?Label required}" ;;
                         --remove) pb_board_label_remove "${1:?Issue number required}" "${3:?Label required}" ;;
                         *)        _pb_die "Usage: issue label NUMBER --add|--remove LABEL" ;;
                     esac
@@ -421,7 +536,7 @@ _pb_route() {
                 summary) pb_board_summary "$@" ;;
                 list)    pb_board_list "$@" ;;
                 status)  pb_board_status "$@" ;;
-                move)    pb_board_move "$@" ;;
+                move)    _pb_check_move "$@"; pb_board_move "$@" ;;
                 add)     pb_board_add "$@" ;;
                 approve)      pb_board_approve "$@" ;;
                 blocked)      pb_board_label_add "$1" "blocked" "${@:2}" ;;

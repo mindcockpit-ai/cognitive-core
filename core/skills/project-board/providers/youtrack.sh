@@ -33,38 +33,28 @@ _yt_require_config() {
 
 # ---- HTTP helpers ----
 
+# Exit status: see _pb_http (2 = YouTrack failed, 1 = request refused)
 _yt_api() {
     local method="$1" endpoint="$2"
     shift 2
-    local url="${CC_YOUTRACK_URL}/api${endpoint}"
-
-    local response http_code
-    response=$(curl -s -w "\n%{http_code}" \
-        -X "$method" \
+    _pb_http "YouTrack" -X "$method" \
         -H "Authorization: Bearer ${CC_YOUTRACK_TOKEN}" \
         -H "Content-Type: application/json" \
         -H "Accept: application/json" \
         "$@" \
-        "$url")
-
-    http_code=$(echo "$response" | tail -1)
-    local body
-    body=$(echo "$response" | sed '$d')
-
-    if [[ "$http_code" -ge 400 ]]; then
-        _pb_error "YouTrack API error ($http_code): $body"
-        return 1
-    fi
-    echo "$body"
+        "${CC_YOUTRACK_URL}/api${endpoint}"
 }
 
 # ---- Status Mapping ----
 
-_yt_status_name() {
-    local key="$1"
-    local map="${CC_YOUTRACK_STATUS_MAP:-roadmap=No State|backlog=Open|todo=To Do|progress=In Progress|testing=To Verify|done=Done|canceled=Canceled}"
+# Also read by _pb_canonical_status, so that the guard knows the default names
+_pb_status_map() {
+    echo "${CC_YOUTRACK_STATUS_MAP:-roadmap=No State|backlog=Open|todo=To Do|progress=In Progress|testing=To Verify|done=Done|canceled=Canceled}"
+}
 
-    local pair
+_yt_status_name() {
+    local key="$1" map pair
+    map=$(_pb_status_map)
     IFS='|' read -ra pairs <<< "$map"
     for pair in "${pairs[@]}"; do
         local k="${pair%%=*}"
@@ -148,7 +138,7 @@ print(json.dumps(data))
 ")
 
     local result
-    result=$(_yt_api POST "/issues?fields=idReadable,id" -d "$payload") || return 1
+    result=$(_yt_api POST "/issues?fields=idReadable,id" -d "$payload") || return $?
 
     local issue_id
     issue_id=$(echo "$result" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('idReadable', d.get('id','')))")
@@ -183,16 +173,23 @@ pb_issue_close() {
         esac
     done
 
+    # A cancellation is not done work (#476)
+    local target_status target="done"
+    [[ "$comment" == Canceled:* ]] && target="canceled"
+    target_status=$(_yt_status_name "$target")
+    _yt_api POST "/issues/${issue_id}" \
+        -d "{\"customFields\":[{\"name\":\"State\",\"\$type\":\"StateIssueCustomField\",\"value\":{\"name\":\"${target_status}\"}}]}" >/dev/null || {
+        local rc=$?
+        [[ $rc -eq 1 ]] && _pb_die "Could not set '$issue_id' to '$target_status'. Other state names: set CC_YOUTRACK_STATUS_MAP"
+        exit "$rc"
+    }
+
+    # After the state: a refused close leaves no comment behind
     if [[ -n "$comment" ]]; then
         pb_issue_comment "$issue_id" "$comment"
     fi
 
-    local done_status
-    done_status=$(_yt_status_name "done")
-    _yt_api POST "/issues/${issue_id}" \
-        -d "{\"customFields\":[{\"name\":\"State\",\"\$type\":\"StateIssueCustomField\",\"value\":{\"name\":\"${done_status}\"}}]}" >/dev/null
-
-    _pb_success "Issue $issue_id closed"
+    _pb_success "Issue $issue_id closed (${target_status})"
 }
 
 pb_issue_reopen() {
@@ -208,14 +205,15 @@ pb_issue_reopen() {
 
 pb_issue_view() {
     local issue_id="${1:?Issue ID required}"
-    local url
+    local url data
     url=$(_yt_issue_url "$issue_id")
-    _yt_api GET "/issues/${issue_id}?fields=idReadable,summary,description,customFields(name,value(name)),reporter(login),tags(name)" | _CC_URL="$url" python3 -c "
+    data=$(_yt_api GET "/issues/${issue_id}?fields=idReadable,summary,description,customFields(name,value(name)),reporter(login),tags(name)") || return $?
+    _CC_URL="$url" python3 -c "
 import json, sys, os
 data = json.load(sys.stdin)
 data['url'] = os.environ['_CC_URL']
 json.dump(data, sys.stdout, indent=2)
-"
+" <<< "$data" 2>/dev/null || _pb_fail "YouTrack returned an unexpected answer for $issue_id"
 }
 
 pb_issue_comment() {
@@ -274,11 +272,13 @@ json.dump(result, sys.stdout, indent=2)
 pb_board_status() {
     local issue_id="${1:?Issue ID required}"
     local result
-    result=$(pb_issue_view "$issue_id")
+    result=$(pb_issue_view "$issue_id") || return $?
 
-    echo "$result" | _CC_BASE_URL="${CC_YOUTRACK_URL}" python3 -c "
+    _CC_BASE_URL="${CC_YOUTRACK_URL}" python3 -c "
 import json, sys, os
 data = json.load(sys.stdin)
+if 'customFields' not in data:
+    sys.exit(1)
 base_url = os.environ['_CC_BASE_URL']
 state = 'Unknown'
 assignee = 'Unassigned'
@@ -294,7 +294,7 @@ json.dump({
     'assignee': assignee,
     'url': f'{base_url}/issue/{issue_id}'
 }, sys.stdout, indent=2)
-"
+" <<< "$result" 2>/dev/null || _pb_fail "YouTrack returned an unexpected answer for $issue_id"
 }
 
 pb_board_move() {
@@ -339,7 +339,7 @@ for cf in data.get('customFields', []):
 
     local testing_status
     testing_status=$(_yt_status_name "testing")
-    if [[ "$current_status" != "$testing_status" ]]; then
+    if [[ "$(_pb_canonical_status "$current_status")" != "testing" ]]; then
         _pb_die "Cannot approve $issue_id - current status is '$current_status', expected '$testing_status'"
     fi
 

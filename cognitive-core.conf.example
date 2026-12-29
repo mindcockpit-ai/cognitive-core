@@ -141,6 +141,8 @@ CC_REQUIRE_SHARED_STATE_APPROVAL="true"  # true = block git push to shared branc
 # CC_JIRA_TOKEN="api-token"
 # CC_JIRA_AUTH_TYPE="basic"               # basic (Cloud) or bearer (Data Center)
 # CC_JIRA_BOARD_ID=""                     # Agile board ID (for sprint support)
+# Column names of the project. Unset: Roadmap, Backlog, To Do, In Progress, In Review, Done, Canceled.
+# The approval check applies to the column mapped to "testing".
 # CC_JIRA_STATUS_MAP="roadmap=To Do|backlog=Backlog|todo=To Do|progress=In Progress|testing=In Review|done=Done|canceled=Canceled"
 # Jira transition IDs that agents may execute without user approval (comma-separated)
 # Empty = block all transitions (safest default). Find IDs via:
@@ -153,6 +155,7 @@ CC_REQUIRE_SHARED_STATE_APPROVAL="true"  # true = block git push to shared branc
 # CC_YOUTRACK_PROJECT="PROJ"
 # CC_YOUTRACK_TOKEN="perm:token"
 # CC_YOUTRACK_AGILE_ID=""                 # Agile board ID (for sprint support)
+# Unset: the names below. The approval check applies to the state mapped to "testing".
 # CC_YOUTRACK_STATUS_MAP="roadmap=No State|backlog=Open|todo=To Do|progress=In Progress|testing=To Verify|done=Done|canceled=Canceled"
 
 # ===== GIT =====

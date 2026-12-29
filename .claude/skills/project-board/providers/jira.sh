@@ -44,47 +44,29 @@ _jira_auth_header() {
     fi
 }
 
-_jira_api() {
-    local method="$1" endpoint="$2"
+# Exit status: see _pb_http (2 = Jira failed, 1 = request refused)
+_jira_request() {
+    local method="$1" url="$2" auth
     shift 2
-    local url="${CC_JIRA_URL}/rest/api/3${endpoint}"
-    local auth
     auth=$(_jira_auth_header)
-
-    local response http_code
-    response=$(curl -s -w "\n%{http_code}" \
-        -X "$method" \
-        -H "$auth" \
-        -H "Content-Type: application/json" \
-        -H "Accept: application/json" \
-        "$@" \
-        "$url")
-
-    http_code=$(echo "$response" | tail -1)
-    local body
-    body=$(echo "$response" | sed '$d')
-
-    if [[ "$http_code" -ge 400 ]]; then
-        _pb_error "Jira API error ($http_code): $body"
-        return 1
-    fi
-    echo "$body"
-}
-
-_jira_agile_api() {
-    local method="$1" endpoint="$2"
-    shift 2
-    local url="${CC_JIRA_URL}/rest/agile/1.0${endpoint}"
-    local auth
-    auth=$(_jira_auth_header)
-
-    curl -s \
-        -X "$method" \
+    _pb_http "Jira" -X "$method" \
         -H "$auth" \
         -H "Content-Type: application/json" \
         -H "Accept: application/json" \
         "$@" \
         "$url"
+}
+
+_jira_api() {
+    local method="$1" endpoint="$2"
+    shift 2
+    _jira_request "$method" "${CC_JIRA_URL}/rest/api/3${endpoint}" "$@"
+}
+
+_jira_agile_api() {
+    local method="$1" endpoint="$2"
+    shift 2
+    _jira_request "$method" "${CC_JIRA_URL}/rest/agile/1.0${endpoint}" "$@"
 }
 
 # ---- Markdown + Wiki Markup to ADF conversion ----
@@ -336,11 +318,14 @@ print(json.dumps(doc))
 # Override via CC_JIRA_STATUS_MAP in cognitive-core.conf.
 # Format: "roadmap=To Do|backlog=Backlog|todo=Selected|progress=In Progress|testing=In Review|done=Done|canceled=Canceled"
 
-_jira_status_name() {
-    local key="$1"
-    local map="${CC_JIRA_STATUS_MAP:-roadmap=Roadmap|backlog=Backlog|todo=To Do|progress=In Progress|testing=In Review|done=Done|canceled=Canceled}"
+# Also read by _pb_canonical_status, so that the guard knows the default names
+_pb_status_map() {
+    echo "${CC_JIRA_STATUS_MAP:-roadmap=Roadmap|backlog=Backlog|todo=To Do|progress=In Progress|testing=In Review|done=Done|canceled=Canceled}"
+}
 
-    local pair
+_jira_status_name() {
+    local key="$1" map pair
+    map=$(_pb_status_map)
     IFS='|' read -ra pairs <<< "$map"
     for pair in "${pairs[@]}"; do
         local k="${pair%%=*}"
@@ -386,33 +371,64 @@ _jira_get_transitions() {
     _jira_api GET "/issue/${issue_key}/transitions"
 }
 
-_jira_do_transition() {
+# Usage: _jira_is_in_status KEY NAME -> 0 when the issue has this status (any upper or lower case)
+_jira_is_in_status() {
+    local data
+    data=$(_jira_api GET "/issue/$1?fields=status" 2>/dev/null) || return 1
+    _CC_TARGET="$2" python3 -c '
+import json, os, sys
+name = json.load(sys.stdin)["fields"]["status"]["name"]
+sys.exit(0 if name.lower() == os.environ["_CC_TARGET"].lower() else 1)
+' <<< "$data" 2>/dev/null
+}
+
+# Prints the ID of the transition to a status; empty when the issue is already there
+# Usage: _jira_transition_id KEY NAME
+_jira_transition_id() {
     local issue_key="$1" target_status="$2"
 
     local transitions
-    transitions=$(_jira_get_transitions "$issue_key") || return 1
+    transitions=$(_jira_get_transitions "$issue_key") || return $?
 
-    local transition_id _jira_transition_stderr
+    local transition_id _jira_transition_stderr rc=0
     _jira_transition_stderr=$(mktemp)
     transition_id=$(echo "$transitions" | _CC_TARGET="$target_status" python3 -c "
 import json, sys, os
-data = json.load(sys.stdin)
 target = os.environ['_CC_TARGET']
-for t in data.get('transitions', []):
-    if t['to']['name'].lower() == target.lower():
-        print(t['id'])
+try:
+    transitions = [(t['id'], t['to']['name']) for t in json.load(sys.stdin).get('transitions', [])]
+except Exception:
+    sys.exit(3)
+for tid, name in transitions:
+    if name.lower() == target.lower():
+        print(tid)
         sys.exit(0)
-available = [t['to']['name'] for t in data.get('transitions', [])]
-print('Available: ' + ', '.join(available), file=sys.stderr)
+print('Available: ' + ', '.join(name for _, name in transitions), file=sys.stderr)
 sys.exit(1)
-" 2>"$_jira_transition_stderr") || {
-        local avail
-        avail=$(cat "$_jira_transition_stderr" 2>/dev/null)
-        rm -f "$_jira_transition_stderr"
-        _pb_die "No transition to '$target_status' from current status. ${avail}"
-    }
+" 2>"$_jira_transition_stderr") || rc=$?
+    local avail
+    avail=$(cat "$_jira_transition_stderr" 2>/dev/null)
     rm -f "$_jira_transition_stderr"
+    [[ $rc -eq 3 ]] && _pb_fail "Jira returned an unexpected answer for the transitions of $issue_key"
+    if [[ $rc -ne 0 ]]; then
+        # Already there: Jira offers no transition to the current status
+        _jira_is_in_status "$issue_key" "$target_status" && return 0
+        _pb_die "No transition to '$target_status' from current status. ${avail}. Other column names: set CC_JIRA_STATUS_MAP"
+    fi
+    echo "$transition_id"
+}
 
+# Usage: _jira_do_transition KEY NAME
+_jira_do_transition() {
+    local transition_id
+    transition_id=$(_jira_transition_id "$1" "$2") || return $?
+    _jira_run_transition "$1" "$transition_id"
+}
+
+# Usage: _jira_run_transition KEY ID (empty ID: nothing to do)
+_jira_run_transition() {
+    local issue_key="$1" transition_id="$2"
+    [[ -n "$transition_id" ]] || return 0
     _jira_api POST "/issue/${issue_key}/transitions" \
         -d "{\"transition\":{\"id\":\"$transition_id\"}}" >/dev/null
 }
@@ -503,7 +519,7 @@ print(json.dumps(data))
 ")
 
     local result
-    result=$(_jira_api POST "/issue" -d "$payload") || return 1
+    result=$(_jira_api POST "/issue" -d "$payload") || return $?
 
     local issue_key
     issue_key=$(echo "$result" | python3 -c "import json,sys; print(json.load(sys.stdin)['key'])")
@@ -524,12 +540,17 @@ pb_issue_close() {
         esac
     done
 
+    # A cancellation is not done work (#476)
+    local target="done" transition_id
+    [[ "$comment" == Canceled:* ]] && target="canceled"
+    # Look the transition up before the first write: a refused close leaves no comment behind
+    transition_id=$(_jira_transition_id "$issue_key" "$(_jira_status_name "$target")") || return $?
+
     if [[ -n "$comment" ]]; then
         pb_issue_comment "$issue_key" "$comment"
     fi
-
-    _jira_do_transition "$issue_key" "$(_jira_status_name "done")"
-    _pb_success "Issue $issue_key closed"
+    _jira_run_transition "$issue_key" "$transition_id"
+    _pb_success "Issue $issue_key closed ($(_jira_status_name "$target"))"
 }
 
 pb_issue_reopen() {
@@ -549,14 +570,15 @@ pb_issue_view() {
         esac
     done
 
-    local url
+    local url data
     url=$(_jira_issue_url "$issue_key")
-    _jira_api GET "/issue/${issue_key}?fields=${fields}" | _CC_URL="$url" python3 -c "
+    data=$(_jira_api GET "/issue/${issue_key}?fields=${fields}") || return $?
+    _CC_URL="$url" python3 -c "
 import json, sys, os
 data = json.load(sys.stdin)
 data['url'] = os.environ['_CC_URL']
 json.dump(data, sys.stdout, indent=2)
-"
+" <<< "$data" 2>/dev/null || _pb_fail "Jira returned an unexpected answer for $issue_key"
 }
 
 pb_issue_comment() {
@@ -581,12 +603,15 @@ pb_issue_assign() {
     local issue_key="${1:?Issue key required}"
     local user="${2:?Username or account ID required}"
 
-    # Try accountId first (Jira Cloud), fall back to name
-    _jira_api PUT "/issue/${issue_key}/assignee" \
-        -d "{\"accountId\":\"$user\"}" 2>/dev/null || \
-    _jira_api PUT "/issue/${issue_key}/assignee" \
-        -d "{\"name\":\"$user\"}" 2>/dev/null || \
-        _pb_die "Could not assign $user to $issue_key"
+    # Try accountId first (Jira Cloud), fall back to name when Jira refuses it
+    local rc=0
+    _jira_api PUT "/issue/${issue_key}/assignee" -d "{\"accountId\":\"$user\"}" 2>/dev/null || rc=$?
+    if [[ $rc -eq 1 ]]; then
+        rc=0
+        _jira_api PUT "/issue/${issue_key}/assignee" -d "{\"name\":\"$user\"}" 2>/dev/null || rc=$?
+    fi
+    [[ $rc -eq 2 ]] && _pb_fail "Could not assign $user to $issue_key - Jira failed; retry later"
+    [[ $rc -ne 0 ]] && _pb_die "Could not assign $user to $issue_key"
 
     _pb_success "Assigned $user to $issue_key"
 }
@@ -620,9 +645,9 @@ json.dump(result, sys.stdout, indent=2)
 pb_board_status() {
     local issue_key="${1:?Issue key required}"
     local result
-    result=$(_jira_api GET "/issue/${issue_key}?fields=status,assignee")
+    result=$(_jira_api GET "/issue/${issue_key}?fields=status,assignee") || return $?
 
-    echo "$result" | _CC_BASE_URL="${CC_JIRA_URL}" python3 -c "
+    _CC_BASE_URL="${CC_JIRA_URL}" python3 -c "
 import json, sys, os
 data = json.load(sys.stdin)
 base_url = os.environ['_CC_BASE_URL']
@@ -630,11 +655,11 @@ key = data['key']
 json.dump({
     'key': key,
     'status': data['fields']['status']['name'],
-    'status_category': data['fields']['status']['statusCategory']['name'],
-    'assignee': data['fields'].get('assignee', {}).get('displayName', 'Unassigned'),
+    'status_category': (data['fields']['status'].get('statusCategory') or {}).get('name', ''),
+    'assignee': (data['fields'].get('assignee') or {}).get('displayName', 'Unassigned'),
     'url': f'{base_url}/browse/{key}'
 }, sys.stdout, indent=2)
-"
+" <<< "$result" 2>/dev/null || _pb_fail "Jira returned an unexpected answer for $issue_key"
 }
 
 pb_board_move() {
@@ -673,11 +698,11 @@ pb_board_approve() {
 import json, sys
 data = json.load(sys.stdin)
 print(data['fields']['status']['name'])
-" 2>/dev/null)
+" 2>/dev/null) || _pb_fail "Jira returned an unexpected answer for $issue_key"
 
     local testing_status
     testing_status=$(_jira_status_name "testing")
-    if [[ "$current_status" != "$testing_status" ]]; then
+    if [[ "$(_pb_canonical_status "$current_status")" != "testing" ]]; then
         _pb_die "Cannot approve $issue_key - current status is '$current_status', expected '$testing_status'"
     fi
 

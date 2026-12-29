@@ -44,6 +44,51 @@ _cc_branch_from_cmd() {
     git rev-parse --abbrev-ref HEAD 2>/dev/null || true
 }
 
+# The script on one line, for patterns that must not cross into the next command. Quotes and
+# backslashes go. A line break becomes ";". Only separators outside quotes and outside "$(...)"
+# stay; the others, and the "&" of a redirection, become a space.
+_cc_flatten_cmd() {
+    awk '
+        { text = text (NR > 1 ? "\n" : "") $0 }
+        END {
+            open = ""   # one letter per open level: s and d for quotes, p for $( and (
+            n = length(text)
+            for (i = 1; i <= n; i++) {
+                c = substr(text, i, 1); nxt = substr(text, i + 1, 1)
+                top = substr(open, length(open), 1)
+                escaped = 0
+                if (top == "s") {
+                    if (c == "\047") { open = substr(open, 1, length(open) - 1); continue }
+                } else if (c == "\\") {
+                    i++; c = nxt; escaped = 1
+                    if (c == "\n" || c == "\"" || c == "\047") continue
+                } else if (c == "\"") {
+                    open = (top == "d") ? substr(open, 1, length(open) - 1) : open "d"; continue
+                } else if (c == "\047" && top != "d") {
+                    open = open "s"; continue
+                } else if ((c == "$" && nxt == "(") || (c == "(" && top == "p")) {
+                    open = open "p"
+                    if (c == "$") i++
+                    c = " "
+                } else if (c == ")" && top == "p") {
+                    open = substr(open, 1, length(open) - 1); c = " "
+                }
+                if (c == "\n") c = ";"
+                if (c ~ /[;&|]/ && (open != "" || escaped)) c = " "
+                if ((c == "&" && (prev == ">" || nxt == ">")) || (c == "|" && prev == ">")) c = " "
+                printf "%s", c
+                prev = c
+            }
+            print ""
+        }'
+}
+
+# "issue", with an optional repository, before the command word
+_ISSUE_RE='issue([[:space:]]+(-r|--repo)[[:space:]=]*[^[:space:]]+)?[[:space:]]+'
+
+# The approved label as the whole value, or one part of a comma list, of --label(s), -l or --add
+_APPROVED_LABEL_RE='(^|[[:space:]])(--labels?|-l|--add)[[:space:]=]*("([^"]*,)?[[:space:]]*approved[[:space:]]*[,"]|'"'"'([^'"'"']*,)?[[:space:]]*approved[[:space:]]*[,'"'"']|([^[:space:]]*,)?["'"'"']?approved([^a-z0-9_-]|$))'
+
 # Read stdin JSON
 INPUT=$(cat)
 
@@ -181,14 +226,17 @@ fi
 # --- Closure guard: prevent direct gh issue close (policy) ---
 # Gate behind CC_REQUIRE_CLOSURE_VERIFICATION (default: follows CC_REQUIRE_HUMAN_APPROVAL)
 _CLOSURE_GUARD="${CC_REQUIRE_CLOSURE_VERIFICATION:-${CC_REQUIRE_HUMAN_APPROVAL:-true}}"
+_DIRECT_CANCEL="false"
 
 if [ -z "$REASON" ] && [ "$_CLOSURE_GUARD" = "true" ]; then
-    if echo "$CMD_LOWER" | grep -qE 'gh[[:space:]]+issue[[:space:]]+close'; then
-        # Exempt legitimate skill paths
+    # Here-strings: with pipefail, "echo | grep -q" on a long command can read as "no match"
+    if grep -qE "gh[[:space:]]+${_ISSUE_RE}close" <<< "$CMD_LOWER"; then
         _CLOSURE_EXEMPT="false"
         # "Approved by @" is no exemption: approvals go through the provider's board approve (#364)
-        if echo "$CMD" | grep -qF "Canceled:"; then
+        # A cancellation is not refused, but a person confirms it at the end of this hook (#476)
+        if grep -qF "Canceled:" <<< "$CMD"; then
             _CLOSURE_EXEMPT="true"
+            _DIRECT_CANCEL="true"
         fi
         if [ "$_CLOSURE_EXEMPT" = "false" ]; then
             REASON="Blocked: direct gh issue close bypasses closure guard"
@@ -201,12 +249,13 @@ if [ -z "$REASON" ] && [ "$_CLOSURE_GUARD" = "true" ]; then
     # gh api state-change bypass: REST (state=closed) or GraphQL (CloseIssue mutation)
     # Uses CMD_LOWER (not _CMD_CHECK) because payloads are typically inside quotes
     # that CMD_STRIPPED removes - same rationale as gh issue close above.
-    # gh api state-change: always block (no exemptions - use the project-board provider)
-    if echo "$CMD_LOWER" | grep -qE 'gh[[:space:]]+api[[:space:]]' && \
-       echo "$CMD_LOWER" | grep -qE 'state[^a-z]*closed|closeissue'; then
+    # gh api state-change: block, or ask for a cancellation - use the project-board provider
+    if grep -qE 'gh[[:space:]]+api[[:space:]]' <<< "$CMD_LOWER" && \
+       grep -qE 'state[^a-z]*closed|closeissue' <<< "$CMD_LOWER"; then
         _API_CLOSURE_EXEMPT="false"
-        if echo "$CMD" | grep -qF "Canceled:"; then
+        if grep -qF "Canceled:" <<< "$CMD"; then
             _API_CLOSURE_EXEMPT="true"
+            _DIRECT_CANCEL="true"
         fi
         if [ "$_API_CLOSURE_EXEMPT" = "false" ]; then
             REASON="Blocked: gh api call attempts to close issue via REST/GraphQL, bypassing closure guard"
@@ -311,11 +360,33 @@ fi
 # This also asks for quoted text such as a commit message mentioning "board approve".
 if [ -z "$REASON" ] && [ "$_CLOSURE_GUARD" = "true" ]; then
     _APPROVE_CHECK=$(printf '%s' "$CMD_LOWER" | tr -d "\"'\\\\" | tr '\n' ' ')
-    if echo "$_APPROVE_CHECK" | grep -qE '(board[[:space:]]+(--[[:space:]]+)?approve|pb_board_approve)([^a-z0-9_-]|$)' || \
-       { echo "$_APPROVE_CHECK" | grep -qE '(issue[[:space:]]+edit|/labels|gh[[:space:]]+api[[:space:]])' && \
-         echo "$_APPROVE_CHECK" | grep -qE '(add-label|--label|labels)[^;&|]*approved'; }; then
+    if grep -qE '(board[[:space:]]+(--[[:space:]]+)?approve|pb_board_approve)([^a-z0-9_-]|$)' <<< "$_APPROVE_CHECK" || \
+       { grep -qE "(${_ISSUE_RE}edit|/labels|gh[[:space:]]+api[[:space:]])" <<< "$_APPROVE_CHECK" && \
+         grep -qE '(add-label|--label|labels)[^;&|]*approved' <<< "$_APPROVE_CHECK"; }; then
         _cc_security_log "ASK" "approve-confirm" "cmd=${CMD}"
         _cc_json_pretool_ask "This approves an issue (closes it into Done, or sets the approved label). Confirm that you, not the agent, approve it."
+        exit 0
+    fi
+
+    # Other ways past the guard ask too (#476)
+    _ASK_REASON=""
+    if [ "$_DIRECT_CANCEL" = "true" ]; then
+        _ASK_REASON="This closes an issue directly, without the checks of project-board. Confirm that it should be canceled."
+    elif grep -qE "${_ISSUE_RE}(create|new|label)" <<< "$_APPROVE_CHECK" && \
+         grep -qE "$_APPROVED_LABEL_RE" <<< "$CMD_LOWER"; then
+        _ASK_REASON="This sets the approved label. Confirm that you, not the agent, approve it."
+    elif grep -qE 'issue[[:space:]]+close|board[[:space:]]+move' <<< "$_APPROVE_CHECK"; then
+        _FLAT=$(printf '%s\n' "$CMD_LOWER" | _cc_flatten_cmd)
+        if grep -qE 'issue[[:space:]]+close[^;&|]*[[:space:]]--force([^a-z0-9_-]|$)' <<< "$_FLAT"; then
+            _ASK_REASON="This closes an issue with --force: open criteria and the missing approval are ignored. Confirm it."
+        # Also with an option ID as third value: it decides the column, whatever the key says
+        elif grep -qE 'board[[:space:]]+move[[:space:]]+[^[:space:];&|]+[[:space:]]+(done([^a-z0-9_-]|$)|[a-z]+[[:space:]]+[a-z0-9_]+([[:space:];&|]|$))' <<< "$_FLAT"; then
+            _ASK_REASON="This moves an issue to Done without an approval. Confirm it, or use board approve."
+        fi
+    fi
+    if [ -n "$_ASK_REASON" ]; then
+        _cc_security_log "ASK" "board-confirm" "cmd=${CMD}"
+        _cc_json_pretool_ask "$_ASK_REASON"
         exit 0
     fi
 fi
