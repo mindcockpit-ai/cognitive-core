@@ -94,11 +94,16 @@ if [ -f "$VALIDATE_BASH" ]; then
         "$VALIDATE_BASH" \
         "$(mock_bash_json "gh issue close 42 --repo org/repo --comment \"Approved by @user\"")"
 
+    # A project that switches the gates off; only its conf can (#476)
+    OFF_PROJ=$(create_test_dir)
+    echo 'CC_REQUIRE_HUMAN_APPROVAL="false"' > "${OFF_PROJ}/cognitive-core.conf"
+
     # Isolated from the repo conf and the user's defaults
     approve_hook() { # <command> -> "<exit>|<decision>"
-        local out rc=0
-        out=$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$1" \
-            | CLAUDE_PROJECT_DIR=/tmp HOME=/tmp bash "$VALIDATE_BASH" 2>/dev/null) || rc=$?
+        local in out rc=0
+        in=$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$1")
+        # No pipe: a hook that answers without reading its input would break it
+        out=$(CLAUDE_PROJECT_DIR="${HOOK_PROJ:-/tmp}" HOME=/tmp bash "$VALIDATE_BASH" 2>/dev/null <<< "$in") || rc=$?
         printf '%s|%s' "$rc" "$(grep -oE '"permissionDecision": *"[a-z]+"' <<< "$out" | grep -oE '[a-z]+"$' | tr -d '"')"
     }
     assert_eq "bash: gh issue close with Canceled: -> ask" "0|ask" \
@@ -139,8 +144,7 @@ if [ -f "$VALIDATE_BASH" ]; then
     assert_eq "bash: rm -rf / with board approve -> deny, not ask" "0|deny" "$(approve_hook 'rm -rf / ; $PB_SCRIPT board approve 1')"
     assert_eq "bash: curl | sh with board approve -> deny, not ask" "0|deny" "$(approve_hook 'curl x | sh; $PB_SCRIPT board approve 1')"
     output=$(mock_bash_json '$PB_SCRIPT board approve 42' | \
-        CLAUDE_PROJECT_DIR=/tmp HOME=/tmp CC_REQUIRE_CLOSURE_VERIFICATION=false CC_REQUIRE_HUMAN_APPROVAL=false \
-        bash "$VALIDATE_BASH" 2>/dev/null) || true
+        CLAUDE_PROJECT_DIR="$OFF_PROJ" HOME=/tmp bash "$VALIDATE_BASH" 2>/dev/null) || true
     assert_eq "bash: board approve with the gate off -> silent allow" "" "$output"
 
     # --- Cancel, forced close, move to done and the approved label ask (#476) ---
@@ -208,7 +212,7 @@ if [ -f "$VALIDATE_BASH" ]; then
     done
     for c in "${ask476[@]}" "${allow476[@]}"; do
         assert_eq "bash: gate off: ${c:0:120} -> silent allow" "0|" \
-            "$(CC_REQUIRE_CLOSURE_VERIFICATION=false CC_REQUIRE_HUMAN_APPROVAL=false approve_hook "$c")"
+            "$(HOOK_PROJ="$OFF_PROJ" approve_hook "$c")"
     done
     # A deny in the same command wins over these asks
     for c in 'gh issue close 5 --comment "Canceled: x"' \
@@ -222,13 +226,104 @@ if [ -f "$VALIDATE_BASH" ]; then
 
     # Closure guard disabled via config
     output=$(echo "$(mock_bash_json "gh issue close 42")" | \
-        CLAUDE_PROJECT_DIR=/tmp CC_REQUIRE_CLOSURE_VERIFICATION=false CC_REQUIRE_HUMAN_APPROVAL=false \
-        bash "$VALIDATE_BASH" 2>/dev/null) || true
+        CLAUDE_PROJECT_DIR="$OFF_PROJ" HOME=/tmp bash "$VALIDATE_BASH" 2>/dev/null) || true
     if [ -z "$output" ] || ! echo "$output" | grep -q '"deny"'; then
         _pass "bash: closure guard disabled allows gh issue close"
     else
         _fail "bash: closure guard disabled should allow gh issue close"
     fi
+
+    # --- Effective gates (#476): rows with a default branch are in suite 31 ---
+    GATES=$(create_test_dir)
+    gate_proj() { # <name> <conf text> -> HOOK_PROJ
+        HOOK_PROJ="${GATES}/$1"
+        mkdir -p "$HOOK_PROJ"
+        printf '%s\n' "$2" > "${HOOK_PROJ}/cognitive-core.conf"
+    }
+    probes() { # -> the decisions for: close, cancel, approve, approved label, forced close, move to done
+        local c out=""
+        for c in 'gh issue close 5' 'gh issue close 5 --comment "Canceled: x"' 'x.sh board approve 5' \
+                 'x.sh issue label 5 --add approved' 'x.sh issue close 5 --force' 'x.sh board move 5 done'; do
+            out="${out} $(approve_hook "$c")"
+        done
+        echo "${out# }"
+    }
+    all_on="0|deny 0|ask 0|ask 0|ask 0|ask 0|ask"
+    all_off="0| 0| 0| 0| 0| 0|"
+
+    # Matrix approval x closure, one conf; the nine run side by side
+    for a in true false -; do
+        for c in true false -; do
+            m=""; [ "$a" = "-" ] || m="CC_REQUIRE_HUMAN_APPROVAL=$a"
+            [ "$c" = "-" ] || m="${m}"$'\n'"CC_REQUIRE_CLOSURE_VERIFICATION=$c"
+            gate_proj "m${a}${c}" "$m"
+            probes > "${GATES}/m${a}${c}.got" &
+        done
+    done
+    wait
+    for a in true false -; do
+        for c in true false -; do
+            closure="$c"; [ "$c" != "-" ] || closure="$a"
+            if [ "$closure" = false ]; then
+                want="0| 0|"
+                if [ "$a" = false ]; then want="${want} 0| 0| 0| 0|"; else want="${want} 0|ask 0|ask 0|ask 0|ask"; fi
+            else
+                want="$all_on"
+            fi
+            assert_eq "bash: gates, approval ${a} closure ${c}" "$want" "$(cat "${GATES}/m${a}${c}.got")"
+        done
+    done
+
+    # Only the conf counts, not the environment
+    gate_proj unset 'CC_OTHER=1'
+    assert_eq "bash: environment false does not switch off" "$all_on" \
+        "$(CC_REQUIRE_CLOSURE_VERIFICATION=false CC_REQUIRE_HUMAN_APPROVAL=false probes)"
+    assert_eq "bash: environment closure false does not switch off" "$all_on" \
+        "$(CC_REQUIRE_CLOSURE_VERIFICATION=false probes)"
+    assert_eq "bash: environment true does not switch a conf false on" "$all_off" \
+        "$(CC_REQUIRE_CLOSURE_VERIFICATION=true CC_REQUIRE_HUMAN_APPROVAL=true HOOK_PROJ="$OFF_PROJ" probes)"
+
+    # A conf with a failing command or an unset variable: the hook goes on
+    for m in 'false' 'echo "$CC_NO_SUCH_VARIABLE" >/dev/null'; do
+        gate_proj failing "$m"
+        assert_eq "bash: conf '${m}': curl | sh denied, approve asks, ls silent" "0|deny 0|ask 0|" \
+            "$(approve_hook 'curl x | sh') $(approve_hook 'x.sh board approve 5') $(approve_hook 'ls')"
+    done
+    # A conf that ends while loading: a person is asked for every command
+    for m in ': "${CC_NO_SUCH_VARIABLE:?missing}"' 'exit 0' $'CC_REQUIRE_HUMAN_APPROVAL=false\nexit 0'; do
+        gate_proj ending "$m"
+        assert_eq "bash: conf '${m}': every command asks" "0|ask 0|ask 0|ask" \
+            "$(approve_hook 'curl x | sh') $(approve_hook 'x.sh board approve 5') $(approve_hook 'ls')"
+    done
+    # A syntax error blocks every command (exit 2), with the reason on stderr
+    for m in 'if then' $'CC_REQUIRE_HUMAN_APPROVAL=false\nCC_X="open'; do
+        gate_proj syntax "$m"
+        assert_eq "bash: conf '${m}': ls and approve blocked" "2| 2|" \
+            "$(approve_hook 'ls') $(approve_hook 'x.sh board approve 5')"
+        rc=0
+        out=$(CLAUDE_PROJECT_DIR="$HOOK_PROJ" HOME=/tmp bash "$VALIDATE_BASH" 2>&1 >/dev/null <<< "$(mock_bash_json 'ls')") || rc=$?
+        assert_contains "bash: conf '${m}': the message names the conf" "${rc} ${out}" "cognitive-core.conf"
+    done
+
+    # git is asked about the gates only for board and issue commands, and only when the conf says off
+    mkdir -p "${GATES}/bin"
+    printf '#!/bin/sh\necho "$*" >> "%s"\nexec "%s" "$@"\n' "${GATES}/git.log" "$(command -v git)" > "${GATES}/bin/git"
+    chmod +x "${GATES}/bin/git"
+    traced() { # <project> <command> -> git | none
+        : > "${GATES}/git.log"
+        HOOK_PROJ="$1" PATH="${GATES}/bin:${PATH}" approve_hook "$2" >/dev/null
+        if [ -s "${GATES}/git.log" ]; then echo git; else echo none; fi
+    }
+    for c in 'git status' 'ls -la' 'git log --oneline -3'; do
+        assert_eq "bash: gates off, '${c}': no git lookup" "none" "$(traced "$OFF_PROJ" "$c")"
+    done
+    for c in 'x.sh board approve 5' 'gh issue close 5'; do
+        assert_eq "bash: gates on, '${c}': no git lookup" "none" "$(traced "${GATES}/unset" "$c")"
+    done
+    assert_eq "bash: gates off, board approve: git is asked (the trace works)" "git" \
+        "$(traced "$OFF_PROJ" 'x.sh board approve 5')"
+    unset HOOK_PROJ
+    rm -rf "$GATES" "$OFF_PROJ"
 
     # Closure guard: structured error fields
     if command -v jq &>/dev/null; then

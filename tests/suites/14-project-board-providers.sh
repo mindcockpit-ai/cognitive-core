@@ -30,6 +30,10 @@ chmod +x "${MOCK_DIR}/bin/gh"
 export PATH="${MOCK_DIR}/bin:${PATH}"
 : > "${MOCK_DIR}/unexpected.log"
 
+# A project that switches the approval gate off: since #476 only a conf can, not the environment
+GATE_OFF=$(create_test_dir)
+echo 'CC_REQUIRE_HUMAN_APPROVAL="false"' > "${GATE_OFF}/cognitive-core.conf"
+
 # The real library, with config loading, validation and routing neutralized
 {
     cat "${PB_DIR}/_provider-lib.sh"
@@ -853,7 +857,8 @@ guard_done_test=$(bash -c "
     export CC_PROJECT_ID='PVT_test'
     export CC_PROJECT_NUMBER='1'
     export CC_STATUS_FIELD_ID='PVTSSF_test'
-    export CC_REQUIRE_HUMAN_APPROVAL='false'
+    export PROJECT_DIR='${GATE_OFF}'
+    source \"\${PROJECT_DIR}/cognitive-core.conf\"
     source '${MOCK_PROVIDERS_DIR}/github.sh'
     _gh_item() { echo '{\"id\":\"i1\",\"status\":\"Done\",\"option_id\":\"\",\"sprint\":\"\",\"assignees\":[]}'; }
     pb_issue_view() { echo '{\"body\":\"\"}'; }
@@ -895,7 +900,8 @@ guard_progress_test=$(bash -c "
     export CC_PROJECT_ID='PVT_test'
     export CC_PROJECT_NUMBER='1'
     export CC_STATUS_FIELD_ID='PVTSSF_test'
-    export CC_REQUIRE_HUMAN_APPROVAL='false'
+    export PROJECT_DIR='${GATE_OFF}'
+    source \"\${PROJECT_DIR}/cognitive-core.conf\"
     source '${MOCK_PROVIDERS_DIR}/github.sh'
     _gh_item() { echo '{\"id\":\"i1\",\"status\":\"In Progress\",\"option_id\":\"\",\"sprint\":\"\",\"assignees\":[]}'; }
     pb_issue_view() { echo '{\"body\":\"\"}'; }
@@ -1017,7 +1023,8 @@ guard_unchecked_test=$(bash -c "
     export CC_PROJECT_ID='PVT_test'
     export CC_PROJECT_NUMBER='1'
     export CC_STATUS_FIELD_ID='PVTSSF_test'
-    export CC_REQUIRE_HUMAN_APPROVAL='false'
+    export PROJECT_DIR='${GATE_OFF}'
+    source \"\${PROJECT_DIR}/cognitive-core.conf\"
     source '${MOCK_PROVIDERS_DIR}/github.sh'
     _gh_item() { echo '{\"id\":\"i1\",\"status\":\"In Progress\",\"option_id\":\"\",\"sprint\":\"\",\"assignees\":[]}'; }
     pb_issue_view() { echo '{\"body\":\"## Criteria\n- [x] Done\n- [ ] Not done\n- [ ] Also not done\"}'; }
@@ -1038,7 +1045,8 @@ guard_allchecked_test=$(bash -c "
     export CC_PROJECT_ID='PVT_test'
     export CC_PROJECT_NUMBER='1'
     export CC_STATUS_FIELD_ID='PVTSSF_test'
-    export CC_REQUIRE_HUMAN_APPROVAL='false'
+    export PROJECT_DIR='${GATE_OFF}'
+    source \"\${PROJECT_DIR}/cognitive-core.conf\"
     source '${MOCK_PROVIDERS_DIR}/github.sh'
     _gh_item() { echo '{\"id\":\"i1\",\"status\":\"In Progress\",\"option_id\":\"\",\"sprint\":\"\",\"assignees\":[]}'; }
     pb_issue_view() { echo '{\"body\":\"## Criteria\n- [x] Done\n- [x] Also done\"}'; }
@@ -1060,7 +1068,8 @@ guard_noboxes_test=$(bash -c "
     export CC_PROJECT_ID='PVT_test'
     export CC_PROJECT_NUMBER='1'
     export CC_STATUS_FIELD_ID='PVTSSF_test'
-    export CC_REQUIRE_HUMAN_APPROVAL='false'
+    export PROJECT_DIR='${GATE_OFF}'
+    source \"\${PROJECT_DIR}/cognitive-core.conf\"
     source '${MOCK_PROVIDERS_DIR}/github.sh'
     _gh_item() { echo '{\"id\":\"i1\",\"status\":\"In Progress\",\"option_id\":\"\",\"sprint\":\"\",\"assignees\":[]}'; }
     pb_issue_view() { echo '{\"body\":\"Just a description, no checkboxes\"}'; }
@@ -1086,7 +1095,8 @@ guard_canceled_status_test=$(bash -c "
     export CC_PROJECT_ID='PVT_test'
     export CC_PROJECT_NUMBER='1'
     export CC_STATUS_FIELD_ID='PVTSSF_test'
-    export CC_REQUIRE_HUMAN_APPROVAL='false'
+    export PROJECT_DIR='${GATE_OFF}'
+    source \"\${PROJECT_DIR}/cognitive-core.conf\"
     source '${MOCK_PROVIDERS_DIR}/github.sh'
     _gh_item() { echo '{\"id\":\"i1\",\"status\":\"Canceled\",\"option_id\":\"\",\"sprint\":\"\",\"assignees\":[]}'; }
     pb_issue_view() { echo '{\"body\":\"\"}'; }
@@ -1105,7 +1115,8 @@ guard_adf_test=$(bash -c "
     export CC_JIRA_URL='https://test.atlassian.net'
     export CC_JIRA_PROJECT='TEST'
     export CC_JIRA_TOKEN='test-token'
-    export CC_REQUIRE_HUMAN_APPROVAL='false'
+    export PROJECT_DIR='${GATE_OFF}'
+    source \"\${PROJECT_DIR}/cognitive-core.conf\"
     source '${MOCK_PROVIDERS_DIR}/jira.sh'
     pb_board_status() { echo '{\"status\":\"In Progress\"}'; }
     pb_issue_view() { echo '{\"fields\":{\"description\":{\"type\":\"doc\",\"content\":[{\"type\":\"taskList\",\"content\":[{\"type\":\"taskItem\",\"attrs\":{\"state\":\"TODO\"}}]}]}}}'; }
@@ -1121,7 +1132,8 @@ guard_yt_desc_test=$(bash -c "
     export CC_YOUTRACK_URL='https://test.youtrack.cloud'
     export CC_YOUTRACK_PROJECT='TEST'
     export CC_YOUTRACK_TOKEN='perm:test-token'
-    export CC_REQUIRE_HUMAN_APPROVAL='false'
+    export PROJECT_DIR='${GATE_OFF}'
+    source \"\${PROJECT_DIR}/cognitive-core.conf\"
     source '${MOCK_PROVIDERS_DIR}/youtrack.sh'
     pb_board_status() { echo '{\"status\":\"In Progress\"}'; }
     pb_issue_view() { echo '{\"description\":\"## Criteria\n- [x] Done\n- [ ] Not done\"}'; }
@@ -1142,7 +1154,8 @@ guard_testing_noapproval_test=$(bash -c "
     export CC_PROJECT_ID='PVT_test'
     export CC_PROJECT_NUMBER='1'
     export CC_STATUS_FIELD_ID='PVTSSF_test'
-    export CC_REQUIRE_HUMAN_APPROVAL='false'
+    export PROJECT_DIR='${GATE_OFF}'
+    source \"\${PROJECT_DIR}/cognitive-core.conf\"
     source '${MOCK_PROVIDERS_DIR}/github.sh'
     _gh_item() { echo '{\"id\":\"i1\",\"status\":\"To Be Tested\",\"option_id\":\"\",\"sprint\":\"\",\"assignees\":[]}'; }
     pb_issue_view() { echo '{\"body\":\"\"}'; }
@@ -1164,7 +1177,8 @@ guard_uppercaseX_test=$(bash -c "
     export CC_PROJECT_ID='PVT_test'
     export CC_PROJECT_NUMBER='1'
     export CC_STATUS_FIELD_ID='PVTSSF_test'
-    export CC_REQUIRE_HUMAN_APPROVAL='false'
+    export PROJECT_DIR='${GATE_OFF}'
+    source \"\${PROJECT_DIR}/cognitive-core.conf\"
     source '${MOCK_PROVIDERS_DIR}/github.sh'
     _gh_item() { echo '{\"id\":\"i1\",\"status\":\"In Progress\",\"option_id\":\"\",\"sprint\":\"\",\"assignees\":[]}'; }
     pb_issue_view() { echo '{\"body\":\"- [X] Done uppercase\n- [x] Done lowercase\n- [ ] Not done\"}'; }
@@ -1176,6 +1190,24 @@ if echo "$guard_uppercaseX_test" | grep -qi '1 of 3'; then
 else
     _fail "closure guard: uppercase [X] miscount - got: $guard_uppercaseX_test"
 fi
+
+# The environment no longer switches the gate off (#476): the real library and router
+env_proj=$(create_test_dir)
+printf '#!/bin/sh\nexit 0\n' > "${env_proj}/gh"
+chmod +x "${env_proj}/gh"
+printf '%s\n' 'CC_GITHUB_OWNER="test-owner"' 'CC_GITHUB_REPO="test-owner/test-repo"' 'CC_PROJECT_NUMBER="1"' \
+    'CC_PROJECT_ID="PVT_test"' 'CC_STATUS_FIELD_ID="PVTSSF_test"' > "${env_proj}/cognitive-core.conf"
+env_run() { # <provider args>
+    (cd "$env_proj" && PATH="${env_proj}:${PATH}" HOME="$env_proj" PROJECT_DIR="$env_proj" \
+        CC_REQUIRE_HUMAN_APPROVAL=false CC_REQUIRE_CLOSURE_VERIFICATION=false \
+        bash "${PROVIDERS_DIR}/github.sh" "$@" 2>&1)
+}
+env_out=$(env_run issue label 7 --add approved) && env_rc=0 || env_rc=$?
+assert_eq "environment false: the approved label is still refused" "1" "$env_rc"
+assert_contains "environment false: points to board approve" "$env_out" "board approve"
+assert_contains "environment false: provider gate says on" "$(env_run provider gate || true)" '"approval":"on","closure":"on"'
+echo 'CC_REQUIRE_HUMAN_APPROVAL="false"' >> "${env_proj}/cognitive-core.conf"
+assert_contains "conf false: provider gate says off" "$(env_run provider gate || true)" '"approval":"off","closure":"off"'
 
 # =============================================================================
 # Section 37: validate-bash hook - exemption markers

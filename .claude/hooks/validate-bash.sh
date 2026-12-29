@@ -7,7 +7,132 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/_lib.sh"
-_cc_load_config
+# Only the conf sets these two, never the environment (#476). The folder is noted before the conf
+# runs, which may use the same variable names
+unset CC_REQUIRE_HUMAN_APPROVAL CC_REQUIRE_CLOSURE_VERIFICATION
+_GATE_PROJECT=$(CDPATH='' cd -- "$CC_PROJECT_DIR" 2>/dev/null && pwd) || _GATE_PROJECT="$CC_PROJECT_DIR"
+# A conf that fails must not end the hook without an answer: then nothing would be checked
+trap 'cat >/dev/null; _cc_json_pretool_ask "cognitive-core.conf ends while it is loaded, so this command was not checked. Repair the file, or confirm this one command."; exit 0' EXIT
+_CONF_RC=0
+set +eu
+_cc_load_config || _CONF_RC=$?
+set -euo pipefail
+trap - EXIT
+if [ "$_CONF_RC" -ne 0 ]; then
+    for _CONF in "$_GATE_PROJECT/cognitive-core.conf" "$_GATE_PROJECT/.claude/cognitive-core.conf" "$HOME/.cognitive-core/defaults.conf"; do
+        [ -f "$_CONF" ] || continue
+        # The settings after a syntax error are lost, so nothing passes until it is repaired
+        "${BASH:-bash}" -n "$_CONF" >/dev/null 2>&1 || { cat >/dev/null; echo "Blocked: syntax error in ${_CONF}, repair it first" >&2; exit 2; }
+        break
+    done
+fi
+
+# >>> effective gates (identical in validate-bash.sh and _provider-lib.sh)
+# A branch must not switch the approval gate or the closure check off: when the conf of the folder
+# does, the conf on the default branch of origin has to say so too (#476). Read as text, never run.
+# This stops a changed setting, not a hostile branch: that one could change this script as well.
+
+# git for the project folder, whatever repository the environment names; never fetches
+_cc_gates_git() {
+    env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY \
+        -u GIT_NAMESPACE GIT_NO_LAZY_FETCH=1 git -C "$_GATE_DIR" "$@" 2>/dev/null
+}
+
+# Prints the conf of the default branch. Returns 1 when the folder decides alone, 2 when the
+# protection has to stay on; then it prints the reason.
+_cc_gates_default_conf() {
+    local dir ref="" name entry list
+    command -v git >/dev/null 2>&1 || return 1
+    if ! _cc_gates_git rev-parse --git-dir >/dev/null; then
+        # No repository at all, or one that git cannot or will not read
+        dir=$(CDPATH='' cd -- "$_GATE_DIR" 2>/dev/null && pwd -P) || return 1
+        while [ -n "$dir" ]; do
+            [ -e "$dir/.git" ] && { echo "git cannot read this repository"; return 2; }
+            dir="${dir%/*}"
+        done
+        return 1
+    fi
+    list=$(_cc_gates_git for-each-ref --format='%(refname)' refs/remotes/origin) \
+        || { echo "git cannot read the branches of origin"; return 2; }
+    [ -n "$list" ] || return 1
+    for name in HEAD main master; do
+        ref=$(_cc_gates_git rev-parse -q --verify "refs/remotes/origin/${name}^{commit}") && break
+        ref=""
+    done
+    [ -n "$ref" ] || { echo "the default branch of origin is unknown, run: git remote set-head origin -a"; return 2; }
+
+    # Paths are relative to the project folder, so a project in a subfolder works
+    list=$(_cc_gates_git ls-tree "$ref" -- cognitive-core.conf .claude/cognitive-core.conf) \
+        || { echo "git cannot read the default branch"; return 2; }
+    if [ -z "$list" ]; then
+        # Not there yet: a conf that only this branch adds does not count before the merge
+        entry=$(_cc_gates_git ls-files -- cognitive-core.conf .claude/cognitive-core.conf) \
+            || { echo "git cannot read this repository"; return 2; }
+        if [ -z "$entry" ] && _cc_gates_git rev-parse -q --verify 'HEAD^{commit}' >/dev/null; then
+            entry=$(_cc_gates_git ls-tree HEAD -- cognitive-core.conf .claude/cognitive-core.conf) \
+                || { echo "git cannot read this repository"; return 2; }
+        fi
+        [ -z "$entry" ] || return 0
+        # The conf may lie behind a tracked link or submodule, where git does not show it
+        for name in "$ref" HEAD; do
+            case "$(_cc_gates_git ls-tree "$name" -- .claude || true)" in
+                120000*|160000*) echo "the folder .claude is a link or a submodule"; return 2 ;;
+            esac
+        done
+        return 1
+    fi
+    # Same order as the loader: the project folder before .claude/
+    entry=$(printf '%s\n' "$list" | grep -v '\.claude/' || true)
+    [ -n "$entry" ] || entry="$list"
+    case "$entry" in 100*) ;; *) echo "the conf on the default branch is no plain file"; return 2 ;; esac
+    entry="${entry%%$'\t'*}"
+    _cc_gates_git cat-file blob "${entry##* }" || { echo "git cannot read the conf on the default branch"; return 2; }
+}
+
+# Usage: _cc_gates_value KEY <<< TEXT -> false, unset or other. One plain assignment of false is off.
+_cc_gates_value() {
+    awk -v key="$1" '
+        { sub(/\r$/, "") }
+        /^[ \t]*#/ { next }
+        {
+            rest = $0
+            while (match(rest, key "[+:]?=")) { hits++; rest = substr(rest, RSTART + RLENGTH) }
+            if ($0 ~ "^(export[ \t]+)?" key "=(false|\"false\"|\047false\047)([ \t]+#.*|[ \t]*)$") off = 1
+            if ($0 ~ "^(export[ \t]+)?" key "=(\"\"|\047\047)?([ \t]+#.*|[ \t]*)$") empty = 1
+        }
+        END { print (hits == 0 || (hits == 1 && empty)) ? "unset" : (hits == 1 && off) ? "false" : "other" }'
+}
+
+# Usage: _cc_gates PROJECT_DIR, after the conf of the folder was loaded
+# Sets _GATE_APPROVAL and _GATE_CLOSURE (on|off), and _GATE_NOTE when something stays on that the
+# folder switches off. An unset closure check follows the approval gate, per conf.
+_cc_gates() {
+    local text approval closure rc=0
+    _GATE_DIR="$1" _GATE_APPROVAL=on _GATE_NOTE=""
+    [ "${CC_REQUIRE_HUMAN_APPROVAL:-}" != "false" ] || _GATE_APPROVAL=off
+    case "${CC_REQUIRE_CLOSURE_VERIFICATION:-}" in
+        "") _GATE_CLOSURE=$_GATE_APPROVAL ;;
+        false) _GATE_CLOSURE=off ;;
+        *) _GATE_CLOSURE=on ;;
+    esac
+    # Nothing is stricter than both on
+    [ "$_GATE_APPROVAL$_GATE_CLOSURE" != "onon" ] || return 0
+
+    text=$(_cc_gates_default_conf) || rc=$?
+    [ "$rc" -ne 1 ] || return 0
+    if [ "$rc" -ne 0 ]; then
+        _GATE_APPROVAL=on _GATE_CLOSURE=on
+        _GATE_NOTE="The conf switches the protection off, but it stays on: ${text:-git failed}."
+        return 0
+    fi
+    approval=$(_cc_gates_value CC_REQUIRE_HUMAN_APPROVAL <<< "$text") || approval=other
+    closure=$(_cc_gates_value CC_REQUIRE_CLOSURE_VERIFICATION <<< "$text") || closure=other
+    [ "$closure" != "unset" ] || closure=$approval
+    if [ "$_GATE_APPROVAL" = "off" ] && [ "$approval" != "false" ]; then _GATE_APPROVAL=on rc=1; fi
+    if [ "$_GATE_CLOSURE" = "off" ] && [ "$closure" != "false" ]; then _GATE_CLOSURE=on rc=1; fi
+    [ "$rc" -eq 0 ] || _GATE_NOTE="The conf switches the protection off, but the default branch does not. It counts after the merge and a git fetch."
+}
+# <<< effective gates
 
 # Extract leading "cd <path>" from a bash command so branch-aware guards
 # inspect the actual target repo, not Claude Code's harness cwd.
@@ -226,10 +351,15 @@ fi
 
 # --- Closure guard: prevent direct gh issue close (policy) ---
 # Gate behind CC_REQUIRE_CLOSURE_VERIFICATION (default: follows CC_REQUIRE_HUMAN_APPROVAL)
-_CLOSURE_GUARD="${CC_REQUIRE_CLOSURE_VERIFICATION:-${CC_REQUIRE_HUMAN_APPROVAL:-true}}"
 _DIRECT_CANCEL="false"
+# A copy without quotes, backslashes and line breaks, so "board" 'approve' or a continuation line still match
+_APPROVE_CHECK=$(printf '%s' "$CMD_LOWER" | tr -d "\"'\\\\" | tr '\n' ' ')
+_GATE_APPROVAL=off _GATE_CLOSURE=off _GATE_NOTE=""
+if [ -z "$REASON" ] && grep -qE 'issue|board|label|gh[[:space:]]+api' <<< "$_APPROVE_CHECK"; then
+    _cc_gates "$_GATE_PROJECT"
+fi
 
-if [ -z "$REASON" ] && [ "$_CLOSURE_GUARD" = "true" ]; then
+if [ -z "$REASON" ] && [ "$_GATE_CLOSURE" = "on" ]; then
     # Here-strings: with pipefail, "echo | grep -q" on a long command can read as "no match"
     if grep -qE "gh[[:space:]]+${_REPO_RE}${_ISSUE_RE}close" <<< "$CMD_LOWER"; then
         _CLOSURE_EXEMPT="false"
@@ -240,7 +370,7 @@ if [ -z "$REASON" ] && [ "$_CLOSURE_GUARD" = "true" ]; then
             _DIRECT_CANCEL="true"
         fi
         if [ "$_CLOSURE_EXEMPT" = "false" ]; then
-            REASON="Blocked: direct gh issue close bypasses closure guard"
+            REASON="Blocked: direct gh issue close bypasses closure guard${_GATE_NOTE:+. ${_GATE_NOTE}}"
             _cc_security_log "DENY" "closure-guard" "${REASON} | cmd=${CMD}"
             _cc_json_pretool_deny_structured "$REASON" "policy" "true" "Use the project-board provider: 'board approve N' for verified issues, 'issue close N' otherwise"
             exit 0
@@ -259,7 +389,7 @@ if [ -z "$REASON" ] && [ "$_CLOSURE_GUARD" = "true" ]; then
             _DIRECT_CANCEL="true"
         fi
         if [ "$_API_CLOSURE_EXEMPT" = "false" ]; then
-            REASON="Blocked: gh api call attempts to close issue via REST/GraphQL, bypassing closure guard"
+            REASON="Blocked: gh api call attempts to close issue via REST/GraphQL, bypassing closure guard${_GATE_NOTE:+. ${_GATE_NOTE}}"
             _cc_security_log "DENY" "closure-guard-api" "${REASON} | cmd=${CMD}"
             _cc_json_pretool_deny_structured "$REASON" "policy" "true" "Use the project-board provider: 'board approve N' for verified issues, 'issue close N' otherwise"
             exit 0
@@ -356,16 +486,14 @@ if [ -z "$REASON" ] && [ -n "${CC_BLOCKED_PATTERNS:-}" ]; then
 fi
 
 # --- Approval needs a person (#364) ---
-# board approve and adding the approved label always ask. Matched on a copy without quotes,
-# backslashes and line breaks, so "board" 'approve' or a continuation line still match.
+# board approve and adding the approved label ask, unless both settings are off.
 # This also asks for quoted text such as a commit message mentioning "board approve".
-if [ -z "$REASON" ] && [ "$_CLOSURE_GUARD" = "true" ]; then
-    _APPROVE_CHECK=$(printf '%s' "$CMD_LOWER" | tr -d "\"'\\\\" | tr '\n' ' ')
+if [ -z "$REASON" ] && [ "$_GATE_APPROVAL$_GATE_CLOSURE" != "offoff" ]; then
     if grep -qE '(board[[:space:]]+(--[[:space:]]+)?approve|pb_board_approve)([^a-z0-9_-]|$)' <<< "$_APPROVE_CHECK" || \
        { grep -qE "(${_ISSUE_RE}edit|/labels|gh[[:space:]]+api[[:space:]])" <<< "$_APPROVE_CHECK" && \
          grep -qE '(add-label|--label|labels)[^;&|]*approved' <<< "$_APPROVE_CHECK"; }; then
         _cc_security_log "ASK" "approve-confirm" "cmd=${CMD}"
-        _cc_json_pretool_ask "This approves an issue (closes it into Done, or sets the approved label). Confirm that you, not the agent, approve it."
+        _cc_json_pretool_ask "This approves an issue (closes it into Done, or sets the approved label). Confirm that you, not the agent, approve it.${_GATE_NOTE:+ ${_GATE_NOTE}}"
         exit 0
     fi
 
@@ -377,7 +505,8 @@ if [ -z "$REASON" ] && [ "$_CLOSURE_GUARD" = "true" ]; then
          grep -qE "$_APPROVED_LABEL_RE" <<< "$CMD_LOWER"; then
         _ASK_REASON="This sets the approved label. Confirm that you, not the agent, approve it."
     elif grep -qE 'issue[[:space:]]+close|board[[:space:]]+move' <<< "$_APPROVE_CHECK"; then
-        _FLAT=$(printf '%s\n' "$CMD_LOWER" | _cc_flatten_cmd)
+        # Without awk the plain copy has to do: it asks too often rather than not at all
+        _FLAT=$(printf '%s\n' "$CMD_LOWER" | _cc_flatten_cmd 2>/dev/null) || _FLAT="$_APPROVE_CHECK"
         if grep -qE 'issue[[:space:]]+close[^;&|]*[[:space:]]--force([^a-z0-9_-]|$)' <<< "$_FLAT"; then
             _ASK_REASON="This closes an issue with --force: open criteria and the missing approval are ignored. Confirm it."
         # Also with an option ID as third value: it decides the column, whatever the key says
@@ -387,7 +516,7 @@ if [ -z "$REASON" ] && [ "$_CLOSURE_GUARD" = "true" ]; then
     fi
     if [ -n "$_ASK_REASON" ]; then
         _cc_security_log "ASK" "board-confirm" "cmd=${CMD}"
-        _cc_json_pretool_ask "$_ASK_REASON"
+        _cc_json_pretool_ask "${_ASK_REASON}${_GATE_NOTE:+ ${_GATE_NOTE}}"
         exit 0
     fi
 fi

@@ -88,6 +88,8 @@ Every hook sources `_lib.sh` first. It provides config loading (`_cc_load_config
 
 With the approval gate on (`CC_REQUIRE_HUMAN_APPROVAL`, default), it asks a person before `board approve`, before the `approved` label is set, and before the ways past the closure guard: a forced close, a move to Done and a direct close as canceled. The project-board provider does the checks themselves, for every AI client: an issue whose status or content cannot be read is not closed (exit 2), and only `board approve` sets the `approved` label. The hook recognises commands by their text: it stops mistakes, it is not a security boundary.
 
+A branch cannot switch the approval gate or the closure check off. When the conf in the folder does, the conf on the default branch of `origin` (last fetched state, read as text) has to say so too; otherwise the protection stays on and the message says why. Hook and provider carry the same function `_cc_gates`, because hooks and skills are installed separately; a test compares both copies. A conf outside git, or a project without `origin`, decides alone. This stops a changed setting, not a hostile branch, which can change the hooks and scripts themselves: checking out a foreign branch means trusting its code.
+
 ### Git Hooks
 
 `core/git-hooks/check-forbidden-chars.sh` runs at pre-commit and rejects AI-tell characters in tracked files, with path-prefix excludes.

@@ -60,6 +60,7 @@ $PB_SCRIPT branch create <N> <type> <slug> [--base B]
 $PB_SCRIPT branch list <N>
 $PB_SCRIPT provider info
 $PB_SCRIPT provider check                 # live config check (GitHub); exit 3 = not supported
+$PB_SCRIPT provider gate                  # {approval, closure: on|off, note}: the settings that count, see "Human Approval Gate"
 ```
 
 `board move` takes a status key and resolves the option ID itself (see "Status Option IDs").
@@ -304,6 +305,13 @@ The coordinator agent posts verification evidence (acceptance criteria table, de
 
 Set `CC_REQUIRE_HUMAN_APPROVAL="false"` for fully autonomous workflows.
 
+**A branch cannot switch it off.** `CC_REQUIRE_HUMAN_APPROVAL` and `CC_REQUIRE_CLOSURE_VERIFICATION` count as the stricter of two places: the conf in the folder and the conf on the default branch of `origin`, as of the last `git fetch`. Switching on counts at once, switching off after the merge. `provider gate` shows the result and the reason.
+- Only `false` switches off. Every other value and the environment do not. On the default branch it has to be one plain line without variables or conditions
+- When the default branch cannot be determined or read, both stay on. An unknown default branch: `git remote set-head origin -a`
+- A conf that git does not track, and a project without git or without branches of `origin` (also a renamed `origin` or a worktree of a bare clone): the folder decides alone
+- Only the closure check off: a direct close is allowed without the checks, also from To Be Tested. The questions before `board approve`, the `approved` label, a forced close and a move to Done stay
+- This stops a changed setting, not a hostile branch: that one can change the scripts too. Checking out a foreign branch means trusting its code
+
 #### Segregation of Duties (SOX Compliance)
 
 When `CC_REQUIRE_DIFFERENT_APPROVER="true"`:
@@ -495,7 +503,8 @@ With several numbers, run the steps once per issue.
 3. With the gate off, check the status; if the issue is not in Done, move it there yourself (covers repos without the board workflow; on Jira/YouTrack the close already transitions to Done):
 ```bash
 $PB_SCRIPT issue close <N> --comment "<comment>" || exit
-if [ "${CC_REQUIRE_HUMAN_APPROVAL:-true}" = "false" ]; then
+GATE_JSON=$($PB_SCRIPT provider gate) || exit
+if [ "$(echo "$GATE_JSON" | jq -r '.approval')" = "off" ]; then
     STATUS_JSON=$($PB_SCRIPT board status <N>) || exit
     if [ "$(echo "$STATUS_JSON" | jq -r '.status')" != "Done" ]; then
         $PB_SCRIPT board move <N> done

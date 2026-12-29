@@ -116,8 +116,9 @@ CC_ISSUE_ATTACH_PLAN="false"
 CC_REQUIRE_HUMAN_APPROVAL="true"   # true = stop at To Be Tested (human reviews evidence before Done)
                                     # false = auto-close after verification passes
 CC_REQUIRE_CLOSURE_VERIFICATION="true"  # true = block direct gh issue close (must use /project-board close)
-                                         # false = allow direct gh issue close
+                                         # false = allow direct gh issue close, also without approval
                                          # default: follows CC_REQUIRE_HUMAN_APPROVAL
+# These two: only false switches off, as a plain line, and only after it is merged into the default branch
 CC_REQUIRE_SHARED_STATE_APPROVAL="true"  # true = block git push to shared branches + Jira transitions
                                           # false = allow all shared-state mutations without approval
 
