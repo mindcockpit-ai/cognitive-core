@@ -318,7 +318,7 @@ _cc_security_log() {
     { echo "${timestamp} [${level}] ${event}: ${detail}" >> "$logfile"; } 2>/dev/null || return 0
     # Log rotation: truncate if >1MB
     if [ -f "$logfile" ] && [ "$(wc -c < "$logfile" | tr -d ' ')" -gt 1048576 ]; then
-        tail -500 "$logfile" > "${logfile}.tmp" && mv "${logfile}.tmp" "$logfile"
+        { tail -500 "$logfile" > "${logfile}.tmp" && mv "${logfile}.tmp" "$logfile"; } 2>/dev/null || return 0
     fi
 }
 

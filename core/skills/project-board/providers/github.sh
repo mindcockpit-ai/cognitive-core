@@ -79,7 +79,7 @@ fragment item on ProjectV2Item {
   sprint: fieldValueByName(name: "Sprint") { ... on ProjectV2ItemFieldIterationValue { title } }
 }') || exit $?
     local rc=0
-    _CC_PROJECT_ID="$CC_PROJECT_ID" python3 -c '
+    _CC_PROJECT_ID="$CC_PROJECT_ID" python3 -I -c '
 import json, os, sys
 # Exit 1 = read completely, no item on this board. Anything unexpected is exit 3, never "not on the board"
 found = None
@@ -102,7 +102,7 @@ sys.stdout.write(found)
     return "$rc"
 }
 
-_gh_item_id() { python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])' <<< "$1"; }
+_gh_item_id() { python3 -I -c 'import json, sys; print(json.load(sys.stdin)["id"])' <<< "$1"; }
 
 # ---- Helper: Get all items (summary, list, approve) ----
 
@@ -124,7 +124,7 @@ _gh_option_id() {
     local fields name
     fields=$(_gh project field-list "$CC_PROJECT_NUMBER" --owner "$CC_GITHUB_OWNER" --format json --limit 100) || exit $?
     name=$(_pb_status_name_for_key "$key" "${CC_GITHUB_STATUS_MAP:-}")
-    _CC_FIELD="$CC_STATUS_FIELD_ID" _CC_NAME="$name" python3 -c '
+    _CC_FIELD="$CC_STATUS_FIELD_ID" _CC_NAME="$name" python3 -I -c '
 import json, os, sys
 for field in json.load(sys.stdin).get("fields", []):
     if field.get("id") == os.environ["_CC_FIELD"]:
@@ -344,7 +344,7 @@ pb_issue_assign() {
 pb_board_summary() {
     local items
     items=$(_gh_get_items) || exit $?
-    echo "$items" | _CC_OWNER="$CC_GITHUB_OWNER" _CC_PROJ_NUM="$CC_PROJECT_NUMBER" python3 -c "
+    echo "$items" | _CC_OWNER="$CC_GITHUB_OWNER" _CC_PROJ_NUM="$CC_PROJECT_NUMBER" python3 -I -c "
 import json, sys, os
 from collections import Counter
 items = json.load(sys.stdin)
@@ -368,9 +368,9 @@ pb_board_status() {
     [[ $rc -eq 1 ]] && _pb_die "Issue #$number not found on board"
     [[ $rc -ne 0 ]] && exit "$rc"
     local key=""
-    key=$(_pb_canonical_status "$(python3 -c 'import json, sys; print(json.load(sys.stdin)["status"] or "")' <<< "$item")")
+    key=$(_pb_canonical_status "$(python3 -I -c 'import json, sys; print(json.load(sys.stdin)["status"] or "")' <<< "$item")")
     _pb_valid_status_key "$key" || key=""
-    _CC_REPO="$CC_GITHUB_REPO" _CC_NUM="$number" _CC_KEY="$key" python3 -c '
+    _CC_REPO="$CC_GITHUB_REPO" _CC_NUM="$number" _CC_KEY="$key" python3 -I -c '
 import json, os, sys
 item = json.load(sys.stdin)
 number = int(os.environ["_CC_NUM"])
@@ -409,7 +409,7 @@ pb_board_list() {
     done
     local items
     items=$(_gh_get_items) || exit $?
-    _CC_SPRINT="$sprint" python3 -c '
+    _CC_SPRINT="$sprint" python3 -I -c '
 import json, os, sys
 sprint = os.environ["_CC_SPRINT"]
 out = []
@@ -493,7 +493,7 @@ pb_board_approve() {
     item=$(_gh_item "$number") || rc=$?
     [[ $rc -eq 1 ]] && _pb_die "Issue #$number not found on board"
     [[ $rc -ne 0 ]] && exit "$rc"
-    status=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])' <<< "$item")
+    status=$(python3 -I -c 'import json, sys; print(json.load(sys.stdin)["status"])' <<< "$item")
     if [[ "$(_pb_canonical_status "$status")" != "testing" ]]; then
         _pb_die "Cannot approve #$number - status is '${status:-none}', expected '$(_pb_status_name_for_key testing "${CC_GITHUB_STATUS_MAP:-}")'"
     fi
@@ -502,7 +502,7 @@ pb_board_approve() {
     local issue facts
     issue=$(_gh issue view "$number" --repo "$CC_GITHUB_REPO" --json state,assignees,comments,labels) || exit $?
     # The verifier is the author of the latest comment with a "## Acceptance Criteria Verification" heading
-    facts=$(python3 -c '
+    facts=$(python3 -I -c '
 import json, re, sys
 d = json.load(sys.stdin)
 comments = d.get("comments") or []
@@ -544,7 +544,7 @@ print(verifier)
     # 4. Label (created when missing); the close below never happens without it
     local labels
     labels=$(_gh label list --repo "$CC_GITHUB_REPO" --json name --limit 1000) || exit $?
-    if ! python3 -c 'import json, sys; sys.exit(0 if any(l["name"].lower() == "approved" for l in json.load(sys.stdin)) else 1)' <<< "$labels"; then
+    if ! python3 -I -c 'import json, sys; sys.exit(0 if any(l["name"].lower() == "approved" for l in json.load(sys.stdin)) else 1)' <<< "$labels"; then
         _gh label create approved --repo "$CC_GITHUB_REPO" --color 0075CA --description "Closure approved by reviewer" >/dev/null || exit $?
     fi
     _gh issue edit "$number" --repo "$CC_GITHUB_REPO" --add-label approved >/dev/null || exit $?
@@ -615,7 +615,7 @@ pb_sprint_assign() {
     local iterations
     iterations=$(pb_sprint_list) || exit $?
     local iteration_id
-    iteration_id=$(echo "$iterations" | _CC_SPRINT="$sprint_title" python3 -c "
+    iteration_id=$(echo "$iterations" | _CC_SPRINT="$sprint_title" python3 -I -c "
 import json, sys, os
 target = os.environ['_CC_SPRINT']
 for it in json.load(sys.stdin):
@@ -730,7 +730,7 @@ pb_provider_check() {
     _CC_OPT_IDS="$(for entry in "${PB_STATUS_DISPLAY_NAMES[@]}"; do
         var="CC_STATUS_$(echo "${entry%%:*}" | tr '[:lower:]' '[:upper:]')_ID"; printf '%s=%s\n' "${entry%%:*}" "${!var:-}"
     done)" \
-    _CC_OLD_KEY="${CC_BOARD_PROVIDER:-}" python3 -c '
+    _CC_OLD_KEY="${CC_BOARD_PROVIDER:-}" python3 -I -c '
 import json, os, sys
 env = os.environ
 findings = []

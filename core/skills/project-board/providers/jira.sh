@@ -81,7 +81,7 @@ _jira_agile_api() {
 
 _jira_md_to_adf() {
     local text="$1"
-    python3 -c "
+    python3 -I -c "
 import json, sys, re, uuid
 
 def local_id():
@@ -371,11 +371,11 @@ _jira_get_transitions() {
     _jira_api GET "/issue/${issue_key}/transitions"
 }
 
-# Usage: _jira_is_in_status KEY NAME -> 0 when the issue has this status (any upper or lower case)
+# Usage: _jira_is_in_status KEY NAME -> 0 when the issue has this status (any upper or lower case), 2 when Jira failed
 _jira_is_in_status() {
     local data
-    data=$(_jira_api GET "/issue/$1?fields=status" 2>/dev/null) || return 1
-    _CC_TARGET="$2" python3 -c '
+    data=$(_jira_api GET "/issue/$1?fields=status") || return $?
+    _CC_TARGET="$2" python3 -I -c '
 import json, os, sys
 name = json.load(sys.stdin)["fields"]["status"]["name"]
 sys.exit(0 if name.lower() == os.environ["_CC_TARGET"].lower() else 1)
@@ -392,7 +392,7 @@ _jira_transition_id() {
 
     local transition_id _jira_transition_stderr rc=0
     _jira_transition_stderr=$(mktemp)
-    transition_id=$(echo "$transitions" | _CC_TARGET="$target_status" python3 -c "
+    transition_id=$(echo "$transitions" | _CC_TARGET="$target_status" python3 -I -c "
 import json, sys, os
 target = os.environ['_CC_TARGET']
 try:
@@ -412,7 +412,10 @@ sys.exit(1)
     [[ $rc -eq 3 ]] && _pb_fail "Jira returned an unexpected answer for the transitions of $issue_key"
     if [[ $rc -ne 0 ]]; then
         # Already there: Jira offers no transition to the current status
-        _jira_is_in_status "$issue_key" "$target_status" && return 0
+        rc=0
+        _jira_is_in_status "$issue_key" "$target_status" || rc=$?
+        [[ $rc -eq 0 ]] && return 0
+        [[ $rc -eq 2 ]] && return 2
         _pb_die "No transition to '$target_status' from current status. ${avail}. Other column names: set CC_JIRA_STATUS_MAP"
     fi
     echo "$transition_id"
@@ -464,7 +467,7 @@ pb_issue_list() {
     fi
     jql+=" ORDER BY priority ASC, created DESC"
 
-    _jira_api GET "/search/jql?jql=$(_CC_JQL="$jql" python3 -c "import urllib.parse,os; print(urllib.parse.quote(os.environ['_CC_JQL']))")&fields=summary,status,priority,assignee,labels&maxResults=50"
+    _jira_api GET "/search/jql?jql=$(_CC_JQL="$jql" python3 -I -c "import urllib.parse,os; print(urllib.parse.quote(os.environ['_CC_JQL']))")&fields=summary,status,priority,assignee,labels&maxResults=50"
 }
 
 pb_issue_create() {
@@ -485,7 +488,7 @@ pb_issue_create() {
     # Build labels array
     local labels_json="[]"
     if [[ -n "$labels" ]]; then
-        labels_json=$(echo "$labels" | python3 -c "
+        labels_json=$(echo "$labels" | python3 -I -c "
 import sys, json
 labels = [l.strip() for l in sys.stdin.read().split(',')]
 print(json.dumps(labels))
@@ -499,7 +502,7 @@ print(json.dumps(labels))
     fi
 
     local payload
-    payload=$(_CC_PROJECT="$CC_JIRA_PROJECT" _CC_TITLE="$title" _CC_ASSIGNEE="$assignee" _CC_LABELS="$labels_json" _CC_DESC="$description_json" python3 -c "
+    payload=$(_CC_PROJECT="$CC_JIRA_PROJECT" _CC_TITLE="$title" _CC_ASSIGNEE="$assignee" _CC_LABELS="$labels_json" _CC_DESC="$description_json" python3 -I -c "
 import json, os
 data = {
     'fields': {
@@ -522,9 +525,9 @@ print(json.dumps(data))
     result=$(_jira_api POST "/issue" -d "$payload") || return $?
 
     local issue_key
-    issue_key=$(echo "$result" | python3 -c "import json,sys; print(json.load(sys.stdin)['key'])")
+    issue_key=$(echo "$result" | python3 -I -c "import json,sys; print(json.load(sys.stdin)['key'])")
     local issue_id
-    issue_id=$(echo "$result" | python3 -c "import json,sys; print(json.load(sys.stdin)['id'])")
+    issue_id=$(echo "$result" | python3 -I -c "import json,sys; print(json.load(sys.stdin)['id'])")
 
     echo "{\"key\":\"$issue_key\",\"id\":\"$issue_id\",\"url\":\"$(_jira_issue_url "$issue_key")\"}"
 }
@@ -573,7 +576,7 @@ pb_issue_view() {
     local url data
     url=$(_jira_issue_url "$issue_key")
     data=$(_jira_api GET "/issue/${issue_key}?fields=${fields}") || return $?
-    _CC_URL="$url" python3 -c "
+    _CC_URL="$url" python3 -I -c "
 import json, sys, os
 data = json.load(sys.stdin)
 data['url'] = os.environ['_CC_URL']
@@ -589,7 +592,7 @@ pb_issue_comment() {
     adf_doc=$(_jira_md_to_adf "$body")
 
     local payload
-    payload=$(python3 -c "
+    payload=$(python3 -I -c "
 import json, sys
 adf = json.loads(sys.stdin.read())
 print(json.dumps({'body': adf}))
@@ -623,9 +626,9 @@ pb_issue_assign() {
 pb_board_summary() {
     local jql="project = ${CC_JIRA_PROJECT} AND statusCategory != Done"
     local result
-    result=$(_jira_api GET "/search/jql?jql=$(_CC_JQL="$jql" python3 -c "import urllib.parse,os; print(urllib.parse.quote(os.environ['_CC_JQL']))")&fields=status&maxResults=200")
+    result=$(_jira_api GET "/search/jql?jql=$(_CC_JQL="$jql" python3 -I -c "import urllib.parse,os; print(urllib.parse.quote(os.environ['_CC_JQL']))")&fields=status&maxResults=200")
 
-    echo "$result" | python3 -c "
+    echo "$result" | python3 -I -c "
 import json, sys
 from collections import Counter
 data = json.load(sys.stdin)
@@ -647,7 +650,7 @@ pb_board_status() {
     local result
     result=$(_jira_api GET "/issue/${issue_key}?fields=status,assignee") || return $?
 
-    _CC_BASE_URL="${CC_JIRA_URL}" python3 -c "
+    _CC_BASE_URL="${CC_JIRA_URL}" python3 -I -c "
 import json, sys, os
 data = json.load(sys.stdin)
 base_url = os.environ['_CC_BASE_URL']
@@ -694,7 +697,7 @@ pb_board_approve() {
     # Verify issue is in testing status
     local result current_status
     result=$(_jira_api GET "/issue/${issue_key}?fields=status,comment")
-    current_status=$(echo "$result" | python3 -c "
+    current_status=$(echo "$result" | python3 -I -c "
 import json, sys
 data = json.load(sys.stdin)
 print(data['fields']['status']['name'])
@@ -708,7 +711,7 @@ print(data['fields']['status']['name'])
 
     # Verify evidence exists (at least one comment)
     local comment_count
-    comment_count=$(echo "$result" | python3 -c "
+    comment_count=$(echo "$result" | python3 -I -c "
 import json, sys
 data = json.load(sys.stdin)
 print(len(data['fields'].get('comment', {}).get('comments', [])))
@@ -718,6 +721,10 @@ print(len(data['fields'].get('comment', {}).get('comments', [])))
         _pb_die "Cannot approve $issue_key - no verification evidence found (0 comments)"
     fi
 
+    # Look the transition up before the first write: a refused approval leaves no label behind
+    local transition_id
+    transition_id=$(_jira_transition_id "$issue_key" "$(_jira_status_name "done")") || return $?
+
     # Set approved label atomically before transitioning (CI checks this label)
     _jira_api PUT "/issue/${issue_key}" \
         -d '{"update":{"labels":[{"add":"approved"}]}}' >/dev/null 2>&1 || true
@@ -726,7 +733,7 @@ print(len(data['fields'].get('comment', {}).get('comments', [])))
     local approval_comment="Approved."
     [[ -n "$comment" ]] && approval_comment="Approved: ${comment}"
     pb_issue_comment "$issue_key" "$approval_comment"
-    _jira_do_transition "$issue_key" "$(_jira_status_name "done")"
+    _jira_run_transition "$issue_key" "$transition_id"
 
     _pb_success "Issue $issue_key approved and moved to Done"
 }
@@ -764,7 +771,7 @@ pb_sprint_assign() {
     local sprints
     sprints=$(pb_sprint_list --all)
     local sprint_id
-    sprint_id=$(echo "$sprints" | _CC_SPRINT="$sprint_name" python3 -c "
+    sprint_id=$(echo "$sprints" | _CC_SPRINT="$sprint_name" python3 -I -c "
 import json, sys, os
 data = json.load(sys.stdin)
 target = os.environ['_CC_SPRINT']

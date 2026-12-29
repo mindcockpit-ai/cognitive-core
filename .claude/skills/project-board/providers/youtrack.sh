@@ -106,7 +106,7 @@ pb_issue_list() {
     fi
 
     local encoded_query
-    encoded_query=$(_CC_QUERY="$query" python3 -c "import urllib.parse, os; print(urllib.parse.quote(os.environ['_CC_QUERY']))")
+    encoded_query=$(_CC_QUERY="$query" python3 -I -c "import urllib.parse, os; print(urllib.parse.quote(os.environ['_CC_QUERY']))")
 
     _yt_api GET "/issues?query=${encoded_query}&fields=idReadable,summary,customFields(name,value(name)),reporter(login)&\$top=50"
 }
@@ -127,7 +127,7 @@ pb_issue_create() {
     [[ -z "$title" ]] && _pb_die "Title required"
 
     local payload
-    payload=$(_CC_PROJECT="$CC_YOUTRACK_PROJECT" _CC_TITLE="$title" _CC_BODY="${body:-}" python3 -c "
+    payload=$(_CC_PROJECT="$CC_YOUTRACK_PROJECT" _CC_TITLE="$title" _CC_BODY="${body:-}" python3 -I -c "
 import json, os
 data = {
     'project': {'id': os.environ['_CC_PROJECT']},
@@ -141,7 +141,7 @@ print(json.dumps(data))
     result=$(_yt_api POST "/issues?fields=idReadable,id" -d "$payload") || return $?
 
     local issue_id
-    issue_id=$(echo "$result" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('idReadable', d.get('id','')))")
+    issue_id=$(echo "$result" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('idReadable', d.get('id','')))")
 
     # Add tags/labels if provided
     if [[ -n "$labels" ]]; then
@@ -208,7 +208,7 @@ pb_issue_view() {
     local url data
     url=$(_yt_issue_url "$issue_id")
     data=$(_yt_api GET "/issues/${issue_id}?fields=idReadable,summary,description,customFields(name,value(name)),reporter(login),tags(name)") || return $?
-    _CC_URL="$url" python3 -c "
+    _CC_URL="$url" python3 -I -c "
 import json, sys, os
 data = json.load(sys.stdin)
 data['url'] = os.environ['_CC_URL']
@@ -221,7 +221,7 @@ pb_issue_comment() {
     local body="${2:?Comment body required}"
 
     local payload
-    payload=$(_CC_BODY="$body" python3 -c "
+    payload=$(_CC_BODY="$body" python3 -I -c "
 import json, os; print(json.dumps({'text': os.environ['_CC_BODY']}))")
     _yt_api POST "/issues/${issue_id}/comments" \
         -d "$payload" >/dev/null
@@ -247,7 +247,7 @@ pb_board_summary() {
     local result
     result=$(pb_issue_list --state open)
 
-    echo "$result" | _CC_BASE_URL="${CC_YOUTRACK_URL}" _CC_PROJECT="${CC_YOUTRACK_PROJECT}" python3 -c "
+    echo "$result" | _CC_BASE_URL="${CC_YOUTRACK_URL}" _CC_PROJECT="${CC_YOUTRACK_PROJECT}" python3 -I -c "
 import json, sys, os
 from collections import Counter
 data = json.load(sys.stdin)
@@ -274,7 +274,7 @@ pb_board_status() {
     local result
     result=$(pb_issue_view "$issue_id") || return $?
 
-    _CC_BASE_URL="${CC_YOUTRACK_URL}" python3 -c "
+    _CC_BASE_URL="${CC_YOUTRACK_URL}" python3 -I -c "
 import json, sys, os
 data = json.load(sys.stdin)
 if 'customFields' not in data:
@@ -329,7 +329,7 @@ pb_board_approve() {
     # Verify issue is in testing status
     local result current_status
     result=$(pb_issue_view "$issue_id")
-    current_status=$(echo "$result" | python3 -c "
+    current_status=$(echo "$result" | python3 -I -c "
 import json, sys
 data = json.load(sys.stdin)
 for cf in data.get('customFields', []):
@@ -385,7 +385,7 @@ pb_sprint_assign() {
     local sprints
     sprints=$(pb_sprint_list)
     local sprint_id
-    sprint_id=$(echo "$sprints" | _CC_SPRINT="$sprint_name" python3 -c "
+    sprint_id=$(echo "$sprints" | _CC_SPRINT="$sprint_name" python3 -I -c "
 import json, sys, os
 target = os.environ['_CC_SPRINT']
 for s in json.load(sys.stdin):

@@ -64,7 +64,7 @@ $PB_SCRIPT provider check                 # live config check (GitHub); exit 3 =
 
 `board move` takes a status key and resolves the option ID itself (see "Status Option IDs").
 
-**Exit codes**: `0` ok; `1` usage error, not found, or refused (e.g. by the closure guard); `2` backend failure (rate limit, auth, network) or an answer that cannot be read. `issue close` never closes an issue it could not check.
+**Exit codes**: `0` ok; `1` usage error, not found, or refused (e.g. by the closure guard); `2` backend failure (rate limit, auth, network) or an answer that cannot be read. Without `--force`, `issue close` never closes an issue it could not check.
 
 **HARD RULE**: If the provider script is missing, or a call exits `2`, STOP and report the error with the backend's message verbatim. Never fall back to raw `gh` API or project commands, `curl`, or hand-written GraphQL.
 
@@ -834,7 +834,7 @@ Human approval gate. Moves an issue from "To Be Tested" to "Done" after reviewin
 3. The approver is the gh account `board approve` runs under; bot accounts are refused. The close comment records "Approved by @<login>"
 4. **SOX guard** (when `CC_REQUIRE_DIFFERENT_APPROVER="true"`): the approver must differ from the assignees and from the author of the latest verification comment
 5. **Dual approval** (when `CC_REQUIRED_APPROVERS="2"`): manual — the first approval is only a comment, see the flow
-6. **Confirmation**: the `validate-bash` hook asks the user before every `board approve`, before adding the `approved` label by hand, and before the other ways past the guard: `issue close --force`, `board move <N> done` and a direct close with a cancellation comment (Claude Code permission prompt). For every AI client, also without hooks, the provider refuses the `approved` label in `issue label` and `issue create`. The agent never approves on its own: closing the issue directly with an "Approved by @" comment is blocked, and `issue close` refuses an issue that already carries the `approved` label.
+6. **Confirmation**: the `validate-bash` hook asks the user before every `board approve`, before adding the `approved` label by hand, and before the other ways past the guard: `issue close --force`, `board move <N> done` and a direct close with a cancellation comment (Claude Code permission prompt). With the gate on, the provider also refuses the `approved` label in `issue label` and `issue create`; this holds for every AI client, also without hooks. The agent never approves on its own: closing the issue directly with an "Approved by @" comment is blocked, and `issue close` refuses an issue that already carries the `approved` label.
    Limit: agent and user share one machine and GitHub account, so the prompt raises the bar but is not an identity boundary (a command built from variables is not recognised; headless or bypass modes may answer prompts automatically). A separate agent identity is tracked in [#382](https://github.com/mindcockpit-ai/cognitive-core/issues/382).
 
 **Flow**:

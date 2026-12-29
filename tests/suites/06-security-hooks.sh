@@ -168,6 +168,7 @@ if [ -f "$VALIDATE_BASH" ]; then
         $'$PB_SCRIPT issue close 5 --comment "$(cat <<\'EOF\'\nHe said "done; ok"\nEOF\n)" --force'
         $'$PB_SCRIPT issue close 5 --comment "$(cat <<\'EOF\'\nit\'s (done); ok\nEOF\n)" --force'
         'bash -c "$PB_SCRIPT board move 5 done"'
+        '$PB_SCRIPT board move $(echo 5) done'
         '$PB_SCRIPT board move 5 testing 98236657'
         'gh issue create --title t --label "bug","approved"'
         $'gh issue \\\n create --title t --label approved'
@@ -195,6 +196,7 @@ if [ -f "$VALIDATE_BASH" ]; then
         assert_eq "bash: ${c:0:120} -> ask" "0|ask" "$(approve_hook "$c")"
     done
     assert_eq "bash: gh issue -R o/r close -> deny" "0|deny" "$(approve_hook 'gh issue -R o/r close 5')"
+    assert_eq "bash: gh -R o/r issue close -> deny" "0|deny" "$(approve_hook 'gh -R o/r issue close 5')"
     # The answer does not depend on a writable log
     : > "${TMPDIR:-/tmp}/cc06-$$"
     assert_eq "bash: log not writable: still asks" "ask" "$(mock_bash_json '$PB_SCRIPT issue close 5 --force' \

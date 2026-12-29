@@ -223,7 +223,9 @@ _pb_read() {
     err=$(mktemp)
     _PB_OUT=$("$@" 2>"$err") || rc=$?
     # The message of the last {"error": "..."} line, else the last line
-    _PB_ERR=$(sed -n '$p' "$err" | sed -e 's/^{"error": "//' -e 's/"}$//' | cut -c1-300)
+    _PB_ERR=$(grep '^{"error": "' "$err" | tail -n 1) || true
+    [[ -n "$_PB_ERR" ]] || _PB_ERR=$(tail -n 1 "$err")
+    _PB_ERR=$(printf '%s' "$_PB_ERR" | sed -e 's/^{"error": "//' -e 's/"}$//' | cut -c1-300)
     rm -f "$err"
     return "$rc"
 }
@@ -271,7 +273,7 @@ _pb_closure_guard() {
     # Guard 0/1: board status. Fail closed: only "not on the board" (GitHub) goes on without one
     local current_status="" canonical_status=""
     if _pb_read pb_board_status "$number"; then
-        current_status=$(python3 -c '
+        current_status=$(python3 -I -c '
 import json, sys
 status = json.load(sys.stdin)["status"]
 sys.exit(1) if not isinstance(status, str) or not status else print(status)
@@ -306,7 +308,7 @@ sys.exit(1) if not isinstance(status, str) or not status else print(status)
     _pb_read pb_issue_view "$number" \
         || _pb_fail "Cannot close #$number - the issue is unreadable (backend failure); retry later${_PB_ERR:+: $_PB_ERR}"
     local facts approved="" unchecked="" total=""
-    facts=$(python3 -c '
+    facts=$(python3 -I -c '
 import json, re, sys
 issue = json.load(sys.stdin)
 if not isinstance(issue, dict) or not any(k in issue for k in ("body", "description", "fields", "idReadable")):

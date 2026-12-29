@@ -825,7 +825,8 @@ for p in jira youtrack; do
     run_prov "$p" -- issue close "$N" --comment "done"
     assert_eq "${S}${p}: readable open issue closes" "0|written" "$(closed)"
     reads=$(grep -cE '^GET [^ ]*/issues?/X-7\?' <<< "$CALLS" || true)
-    if [ "$p" = jira ]; then on="all status view"; elif [ "$reads" -ge 2 ]; then on="all second"; else on="all"; fi
+    assert_eq "${S}${p}: the guard reads the issue twice (status, content)" "2" "$reads"
+    if [ "$p" = jira ]; then on="all status view"; else on="all second"; fi
     for m in $on; do
         for mode in 503 401 302 exit7 000 empty notjson list nokeys; do
             run_prov "$p" STUB_FAULT="$mode" STUB_FAULT_ON="$m" -- issue close "$N" --comment "done"
@@ -958,6 +959,21 @@ assert_eq "${S}jira, gate on, move to Done by its own name: refused" "1|no write
 pconf jira
 run_prov jira STUB_WRITE_CODE=503 -- issue assign X-7 ann
 assert_eq "${S}jira assign, server error: exit 2, one try" "2|1" "${RC}|$(grep -c '^PUT' <<< "$CALLS" || true)"
+
+run_prov jira STUB_WRITE_CODE=400 -- issue assign X-7 ann
+assert_eq "${S}jira assign, refused: tries the name too, exit 1" "1|2" "${RC}|$(grep -c '^PUT' <<< "$CALLS" || true)"
+run_prov jira STUB_STATE="In Review" STUB_COMMENTS='{"id":"1"}' STUB_TRANSITIONS='{"transitions":[]}' -- board approve X-7
+assert_eq "${S}jira approve, no way to Done: refused, no label" "1|no write" "$(closed)"
+run_prov jira STUB_TRANSITIONS='{"transitions":[]}' STUB_FAULT=503 -- board move X-7 todo
+assert_eq "${S}jira move, Jira fails on the second look: exit 2" "2|no write" "$(closed)"
+# Modules in the project folder are never imported
+printf 'raise SystemExit(0)\n' > "${WORK}/cwd/json.py"
+for p in github jira youtrack; do
+    pconf "$p"
+    run_prov "$p" STUB_DESC='"- [ ] a"' STUB_VIEW_RAW='{"body":"- [ ] a"}' -- issue close "$N" --comment "done"
+    assert_eq "${S}${p}: a json.py in the project does not weaken the guard" "1|no write|yes" "$(closed)|$(hint '1 of 1')"
+done
+rm -f "${WORK}/cwd/json.py"
 
 # ---- 6. The approved label is set by board approve only ----
 for p in github jira youtrack; do

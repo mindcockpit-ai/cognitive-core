@@ -83,8 +83,9 @@ _cc_flatten_cmd() {
         }'
 }
 
-# "issue", with an optional repository, before the command word
-_ISSUE_RE='issue([[:space:]]+(-r|--repo)[[:space:]=]*[^[:space:]]+)?[[:space:]]+'
+# "issue" before the command word; gh takes the repository before and after it
+_REPO_RE='((-r|--repo)[[:space:]=]*[^[:space:]]+[[:space:]]+)?'
+_ISSUE_RE="issue[[:space:]]+${_REPO_RE}"
 
 # The approved label as the whole value, or one part of a comma list, of --label(s), -l or --add
 _APPROVED_LABEL_RE='(^|[[:space:]])(--labels?|-l|--add)[[:space:]=]*("([^"]*,)?[[:space:]]*approved[[:space:]]*[,"]|'"'"'([^'"'"']*,)?[[:space:]]*approved[[:space:]]*[,'"'"']|([^[:space:]]*,)?["'"'"']?approved([^a-z0-9_-]|$))'
@@ -230,7 +231,7 @@ _DIRECT_CANCEL="false"
 
 if [ -z "$REASON" ] && [ "$_CLOSURE_GUARD" = "true" ]; then
     # Here-strings: with pipefail, "echo | grep -q" on a long command can read as "no match"
-    if grep -qE "gh[[:space:]]+${_ISSUE_RE}close" <<< "$CMD_LOWER"; then
+    if grep -qE "gh[[:space:]]+${_REPO_RE}${_ISSUE_RE}close" <<< "$CMD_LOWER"; then
         _CLOSURE_EXEMPT="false"
         # "Approved by @" is no exemption: approvals go through the provider's board approve (#364)
         # A cancellation is not refused, but a person confirms it at the end of this hook (#476)
@@ -380,7 +381,7 @@ if [ -z "$REASON" ] && [ "$_CLOSURE_GUARD" = "true" ]; then
         if grep -qE 'issue[[:space:]]+close[^;&|]*[[:space:]]--force([^a-z0-9_-]|$)' <<< "$_FLAT"; then
             _ASK_REASON="This closes an issue with --force: open criteria and the missing approval are ignored. Confirm it."
         # Also with an option ID as third value: it decides the column, whatever the key says
-        elif grep -qE 'board[[:space:]]+move[[:space:]]+[^[:space:];&|]+[[:space:]]+(done([^a-z0-9_-]|$)|[a-z]+[[:space:]]+[a-z0-9_]+([[:space:];&|]|$))' <<< "$_FLAT"; then
+        elif grep -qE 'board[[:space:]]+move[[:space:]]([^;&|]*[[:space:]]done([^a-z0-9_-]|$)|[[:space:]]*[^[:space:];&|]+[[:space:]]+[a-z]+[[:space:]]+[a-z0-9_]+([[:space:];&|]|$))' <<< "$_FLAT"; then
             _ASK_REASON="This moves an issue to Done without an approval. Confirm it, or use board approve."
         fi
     fi
