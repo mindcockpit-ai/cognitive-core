@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.10.0](https://github.com/mindcockpit-ai/cognitive-core/compare/v1.9.1...v1.10.0) (2026-12-29)
+
+
+### Features
+
+* **agents:** cc-reviewer, a step-based reviewer, with the comparison ([#460](https://github.com/mindcockpit-ai/cognitive-core/issues/460)) ([#462](https://github.com/mindcockpit-ai/cognitive-core/issues/462)) ([2ed1919](https://github.com/mindcockpit-ai/cognitive-core/commit/2ed191926ea5918667b6b53adafe0dfe4b534055))
+* **install:** grounding skill delivered with the skills that require it ([#451](https://github.com/mindcockpit-ai/cognitive-core/issues/451)) ([d7b2913](https://github.com/mindcockpit-ai/cognitive-core/commit/d7b2913326b17784834c89b9d22e6bdbe6f0fce3))
+* **skills:** delegate small read-only jobs to other local AI clients ([#459](https://github.com/mindcockpit-ai/cognitive-core/issues/459)) ([48be06a](https://github.com/mindcockpit-ai/cognitive-core/commit/48be06a92958a29a5933ae61415ad29b212e8739))
+
+
+### Bug Fixes
+
+* **install:** build-plugin.sh works on macOS and never leaves plugin/ half-built ([#455](https://github.com/mindcockpit-ai/cognitive-core/issues/455)) ([eaf9018](https://github.com/mindcockpit-ai/cognitive-core/commit/eaf9018a79dbb1d7bf24278cd00acf5d179bc2d4))
+* **security:** a branch cannot switch the board guards off ([#476](https://github.com/mindcockpit-ai/cognitive-core/issues/476)) ([#478](https://github.com/mindcockpit-ai/cognitive-core/issues/478)) ([11f173b](https://github.com/mindcockpit-ai/cognitive-core/commit/11f173b5d5fb241a82d1ed77a23afba3ce389a09))
+* **security:** board guards refuse when they cannot check, approvals ask a person ([#476](https://github.com/mindcockpit-ai/cognitive-core/issues/476)) ([#477](https://github.com/mindcockpit-ai/cognitive-core/issues/477)) ([fdbedba](https://github.com/mindcockpit-ai/cognitive-core/commit/fdbedba9e37f775b1f8bc064a487d3622879999e))
+* **skills:** cc-review shows large files and compares its packages ([#474](https://github.com/mindcockpit-ai/cognitive-core/issues/474)) ([#475](https://github.com/mindcockpit-ai/cognitive-core/issues/475)) ([f26c200](https://github.com/mindcockpit-ai/cognitive-core/commit/f26c2004ab1025a1d6971457cbfc87aa12e2373c))
+* **skills:** propose prompt linter runs on every platform and reports NOT RUN ([#445](https://github.com/mindcockpit-ai/cognitive-core/issues/445)) ([c4b859c](https://github.com/mindcockpit-ai/cognitive-core/commit/c4b859ce3642b5d23e2349b4b376964e869ace66))
+* **skills:** sprint commands work on a user-owned project ([#472](https://github.com/mindcockpit-ai/cognitive-core/issues/472)) ([#473](https://github.com/mindcockpit-ai/cognitive-core/issues/473)) ([f680268](https://github.com/mindcockpit-ai/cognitive-core/commit/f6802688eb2c540848d062eec073b14c021bb9de))
+
+
+### Tests
+
+* **install:** update tests for every adapter in suite 38 ([#453](https://github.com/mindcockpit-ai/cognitive-core/issues/453)) ([b043b04](https://github.com/mindcockpit-ai/cognitive-core/commit/b043b04020ba2a89f6587fb20e203fa6642c3aa9))
+
 ## [1.9.1](https://github.com/mindcockpit-ai/cognitive-core/compare/v1.9.0...v1.9.1) (2026-10-19)
 
 
